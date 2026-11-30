@@ -21,13 +21,18 @@ else
   sudo certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos -m kumar@airmdr.com
 fi
 
-# Ensure systemd timer is enabled (Ubuntu 20.04+)
-if systemctl list-timers 2>/dev/null | grep -q certbot; then
-  echo "Certbot systemd timer already active."
-else
+# Ensure auto-renewal is configured
+if systemctl list-unit-files 2>/dev/null | grep -q "certbot.timer"; then
   echo "Enabling certbot systemd timer..."
   sudo systemctl enable certbot.timer
   sudo systemctl start certbot.timer
+  echo "Certbot systemd timer active."
+elif crontab -l 2>/dev/null | grep -q certbot; then
+  echo "Certbot cron job already present."
+else
+  echo "Adding certbot cron job (runs twice daily)..."
+  (crontab -l 2>/dev/null; echo "0 0,12 * * * certbot renew --quiet && nginx -s reload") | crontab -
+  echo "Cron job added."
 fi
 
 # Verify nginx config
