@@ -218,10 +218,14 @@ export const api = {
   oneOffLinks: (eventTypeId: string) =>
     request<{ links: OneOffLink[] }>(`/api/event-types/${eventTypeId}/one-off-links`),
 
-  createOneOffLink: (eventTypeId: string, description: string) =>
+  createOneOffLink: (
+    eventTypeId: string,
+    description: string,
+    range?: { rangeStart?: string; rangeEnd?: string },
+  ) =>
     request<{ link: OneOffLink }>(`/api/event-types/${eventTypeId}/one-off-links`, {
       method: 'POST',
-      body: JSON.stringify({ description }),
+      body: JSON.stringify({ description, ...range }),
     }),
 
   deleteOneOffLink: (eventTypeId: string, linkId: string) =>

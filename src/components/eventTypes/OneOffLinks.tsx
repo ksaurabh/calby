@@ -19,6 +19,8 @@ export function OneOffLinks({ eventTypeId }: { eventTypeId: string }) {
   const [links, setLinks] = useState<OneOffLink[]>([]);
   const [asking, setAsking] = useState(false);
   const [description, setDescription] = useState('');
+  const [rangeStart, setRangeStart] = useState('');
+  const [rangeEnd, setRangeEnd] = useState('');
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -43,9 +45,14 @@ export function OneOffLinks({ eventTypeId }: { eventTypeId: string }) {
     setBusy(true);
     setError(null);
     try {
-      const { link } = await api.createOneOffLink(eventTypeId, description.trim());
+      const { link } = await api.createOneOffLink(eventTypeId, description.trim(), {
+        rangeStart: rangeStart || undefined,
+        rangeEnd: rangeEnd || undefined,
+      });
       setLinks(list => [link, ...list]);
       setDescription('');
+      setRangeStart('');
+      setRangeEnd('');
       setAsking(false);
       await copy(link);
     } catch (err) {
@@ -71,27 +78,48 @@ export function OneOffLinks({ eventTypeId }: { eventTypeId: string }) {
   return (
     <div className="mt-3">
       {asking ? (
-        <form onSubmit={generate} className="flex flex-wrap items-center gap-2">
-          <input
-            className="flex-1 min-w-48 rounded-lg border border-gray-300 px-3 py-1.5 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none"
-            placeholder="Short description, e.g. “Jane Doe at Acme — pricing follow-up”"
-            value={description}
-            onChange={e => setDescription(e.target.value)}
-            maxLength={120}
-            autoFocus
-            required
-          />
-          <Button type="submit" className={smallButton} disabled={busy || !description.trim()}>
-            {busy ? 'Generating…' : 'Generate'}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            className={smallButton}
-            onClick={() => { setAsking(false); setDescription(''); setError(null); }}
-          >
-            Cancel
-          </Button>
+        <form onSubmit={generate} className=”flex flex-col gap-2”>
+          <div className=”flex flex-wrap items-center gap-2”>
+            <input
+              className=”flex-1 min-w-48 rounded-lg border border-gray-300 px-3 py-1.5 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none”
+              placeholder=”Short description, e.g. “Jane Doe at Acme — pricing follow-up””
+              value={description}
+              onChange={e => setDescription(e.target.value)}
+              maxLength={120}
+              autoFocus
+              required
+            />
+            <Button type=”submit” className={smallButton} disabled={busy || !description.trim()}>
+              {busy ? 'Generating…' : 'Generate'}
+            </Button>
+            <Button
+              type=”button”
+              variant=”ghost”
+              className={smallButton}
+              onClick={() => { setAsking(false); setDescription(''); setRangeStart(''); setRangeEnd(''); setError(null); }}
+            >
+              Cancel
+            </Button>
+          </div>
+          <div className=”flex flex-wrap items-center gap-2 text-xs text-gray-500”>
+            <span>Show slots from</span>
+            <input
+              type=”date”
+              className=”rounded border border-gray-300 px-2 py-1 text-xs focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none”
+              value={rangeStart}
+              onChange={e => setRangeStart(e.target.value)}
+              max={rangeEnd || undefined}
+            />
+            <span>to</span>
+            <input
+              type=”date”
+              className=”rounded border border-gray-300 px-2 py-1 text-xs focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none”
+              value={rangeEnd}
+              onChange={e => setRangeEnd(e.target.value)}
+              min={rangeStart || undefined}
+            />
+            <span className=”text-gray-400”>(optional — leave blank to use the event type's full horizon)</span>
+          </div>
         </form>
       ) : (
         <div className="flex items-center gap-2">
@@ -112,7 +140,10 @@ export function OneOffLinks({ eventTypeId }: { eventTypeId: string }) {
               <code className={`flex-1 min-w-0 truncate ${linkFont} bg-gray-50 rounded px-2 py-1 text-gray-700 ${link.state === 'open' ? '' : 'line-through'}`}>
                 {linkUrl(link.slug)}
               </code>
-              <span className="w-28 shrink-0 text-gray-500">
+              <span className="shrink-0 text-gray-500 text-nowrap">
+                {link.rangeStart && link.rangeEnd && (
+                  <span className="mr-2">{shortDate(link.rangeStart)}–{shortDate(link.rangeEnd)}</span>
+                )}
                 {link.state === 'open' && `expires ${shortDate(link.expiresAt)}`}
                 {link.state === 'used' && `used ${link.usedAt ? shortDate(link.usedAt) : ''}`}
                 {link.state === 'expired' && `expired ${shortDate(link.expiresAt)}`}

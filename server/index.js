@@ -1996,6 +1996,8 @@ const oneOffView = l => ({
   expiresAt: l.expiresAt,
   usedAt: l.usedAt || null,
   state: oneOffState(l) === 'booking' ? 'open' : oneOffState(l),
+  rangeStart: l.rangeStart || null,
+  rangeEnd: l.rangeEnd || null,
 });
 
 app.get('/api/event-types/:id/one-off-links', requireAuth, (req, res) => {
@@ -2016,6 +2018,12 @@ app.post('/api/event-types/:id/one-off-links', requireAuth, (req, res) => {
   const description = String(req.body?.description || '').trim().replace(/\s+/g, ' ');
   if (!description) return res.status(400).json({ error: 'Add a short description, so you know who the link is for.' });
   if (description.length > 120) return res.status(400).json({ error: 'Keep the description under 120 characters.' });
+  const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+  const rangeStart = req.body?.rangeStart && ISO_DATE_RE.test(req.body.rangeStart) ? req.body.rangeStart : null;
+  const rangeEnd = req.body?.rangeEnd && ISO_DATE_RE.test(req.body.rangeEnd) ? req.body.rangeEnd : null;
+  if (rangeStart && rangeEnd && rangeStart > rangeEnd) {
+    return res.status(400).json({ error: 'The start date must be before the end date.' });
+  }
   const now = Date.now();
   const link = {
     id: generateId('oneoff'),
@@ -2025,6 +2033,8 @@ app.post('/api/event-types/:id/one-off-links', requireAuth, (req, res) => {
     ownerEmail: eventType.ownerEmail,
     createdAt: new Date(now).toISOString(),
     expiresAt: new Date(now + ONE_OFF_TTL_MS).toISOString(),
+    ...(rangeStart && { rangeStart }),
+    ...(rangeEnd && { rangeEnd }),
   };
   // Tidy up: drop unused links that expired over a day ago.
   const kept = getOneOffLinks().filter(l => l.bookingId || Date.parse(l.expiresAt) > now - 86400_000);
@@ -2145,7 +2155,13 @@ app.get('/api/book/:slug', async (req, res) => {
 
   const owner = findUser(eventType.ownerEmail);
   try {
-    const { days } = await availabilityFor(eventType, { durationMinutes });
+    let { days } = await availabilityFor(eventType, { durationMinutes });
+    if (oneOff?.rangeStart || oneOff?.rangeEnd) {
+      days = days.filter(d =>
+        (!oneOff.rangeStart || d.date >= oneOff.rangeStart) &&
+        (!oneOff.rangeEnd || d.date <= oneOff.rangeEnd)
+      );
+    }
     res.json({
       eventType: publicEventType(eventType, owner?.name || 'the host', durationMinutes),
       days,

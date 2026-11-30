@@ -519,4 +519,7 @@ export interface OneOffLink {
   expiresAt: string;
   usedAt: string | null;
   state: 'open' | 'used' | 'expired';
+  /** Optional date range (YYYY-MM-DD) restricting which slots are shown. */
+  rangeStart?: string | null;
+  rangeEnd?: string | null;
 }
