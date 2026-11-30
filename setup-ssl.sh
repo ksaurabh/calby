@@ -27,12 +27,13 @@ if systemctl list-unit-files 2>/dev/null | grep -q "certbot.timer"; then
   sudo systemctl enable certbot.timer
   sudo systemctl start certbot.timer
   echo "Certbot systemd timer active."
-elif crontab -l 2>/dev/null | grep -q certbot; then
-  echo "Certbot cron job already present."
+elif [ -f /etc/cron.d/certbot ]; then
+  echo "Certbot cron job already present (/etc/cron.d/certbot)."
 else
   echo "Adding certbot cron job (runs twice daily)..."
-  (crontab -l 2>/dev/null; echo "0 0,12 * * * certbot renew --quiet && nginx -s reload") | crontab -
-  echo "Cron job added."
+  echo "0 0,12 * * * root certbot renew --quiet && nginx -s reload" | sudo tee /etc/cron.d/certbot > /dev/null
+  sudo chmod 644 /etc/cron.d/certbot
+  echo "Cron job added at /etc/cron.d/certbot."
 fi
 
 # Verify nginx config
