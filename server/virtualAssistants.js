@@ -13,12 +13,15 @@ import { readFileSync, writeFileSync, existsSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { accessTokenFor, forgetAccessToken } from './calendar.js';
-import { getMessage, listUnread, markRead, sendReply } from './gmail.js';
+import { getMessage, listUnread, markRead, sendReply, watchInbox, stopWatch } from './gmail.js';
 import { callClaude } from './llm.js';
 import { decryptSecret } from './secrets.js';
 
 const VA_FILE = join(dirname(fileURLToPath(import.meta.url)), 'virtual-assistants.json');
 const POLL_MS = Math.max(15, Number(process.env.VA_POLL_SECONDS) || 60) * 1000;
+const PUBSUB_TOPIC = process.env.PUBSUB_TOPIC || '';
+// Renew watches daily — Gmail watch expires after ~7 days.
+const WATCH_RENEW_MS = 24 * 60 * 60 * 1000;
 const MAX_REPLIES_PER_HOUR = 30;
 const ACTIVITY_LIMIT = 25;
 const HANDLED_LIMIT = 500;
@@ -425,4 +428,63 @@ export function startPolling(deps) {
   pollTimer.unref?.();
   setTimeout(tick, 5000).unref?.();
   console.log(`[va] polling virtual assistant inboxes every ${POLL_MS / 1000}s`);
+}
+
+// ---------------------------------------------------------------------------
+// Gmail push notifications via Google Cloud Pub/Sub
+// ---------------------------------------------------------------------------
+
+/** Register (or re-register) a Gmail push watch for one assistant. */
+export async function startWatch(assistantId) {
+  if (!PUBSUB_TOPIC) return;
+  const assistant = getAssistants().find(a => a.id === assistantId);
+  if (!assistant?.gmail?.refreshToken) return;
+  const refreshToken = decryptSecret(assistant.gmail.refreshToken);
+  if (!refreshToken) return;
+  try {
+    const token = await accessTokenFor(tokenKey(assistant), refreshToken);
+    const result = await watchInbox(token, PUBSUB_TOPIC);
+    updateAssistant(assistantId, { watchExpiration: result.expiration });
+    console.log(`[va] watch registered for ${assistant.email}, expires ${new Date(Number(result.expiration)).toISOString()}`);
+  } catch (err) {
+    console.error(`[va] watch setup for ${assistant.email} failed:`, err.message);
+  }
+}
+
+/** Cancel the push watch for one assistant (called when Gmail is disconnected). */
+export async function stopAssistantWatch(assistantId) {
+  if (!PUBSUB_TOPIC) return;
+  const assistant = getAssistants().find(a => a.id === assistantId);
+  if (!assistant?.gmail?.refreshToken) return;
+  const refreshToken = decryptSecret(assistant.gmail.refreshToken);
+  if (!refreshToken) return;
+  try {
+    const token = await accessTokenFor(tokenKey(assistant), refreshToken);
+    await stopWatch(token);
+  } catch {
+    // Best-effort; the watch will expire on its own.
+  }
+}
+
+/** Renew watches for all connected assistants. Called daily. */
+export async function renewWatches() {
+  if (!PUBSUB_TOPIC) return;
+  for (const assistant of getAssistants()) {
+    if (!assistant.gmail?.refreshToken) continue;
+    await startWatch(assistant.id);
+  }
+}
+
+/**
+ * Called by the /api/gmail-push webhook when Pub/Sub delivers a notification.
+ * The notification tells us which assistant's inbox changed; we check it now.
+ */
+export async function handlePushNotification(email, deps) {
+  const assistant = getAssistants().find(a => a.email?.toLowerCase() === email?.toLowerCase());
+  if (!assistant) return;
+  try {
+    await checkAssistant(assistant.id, deps);
+  } catch (err) {
+    console.error(`[va] push-triggered check for ${email} failed:`, err.message);
+  }
 }

@@ -75,9 +75,13 @@ import {
   checkAssistant,
   getAssistants,
   writeReply,
+  handlePushNotification,
   publicAssistant,
+  renewWatches,
   saveAssistants,
   startPolling,
+  startWatch,
+  stopAssistantWatch,
   tokenKey,
 } from './virtualAssistants.js';
 
@@ -3155,6 +3159,7 @@ async function virtualAssistantCallback(req, res) {
     };
     saveAssistants(all);
     forgetAccessToken(tokenKey(assistant));
+    startWatch(assistant.id).catch(() => {});
     done('connected');
   } catch (err) {
     console.error('[va] connect failed:', err.message);
@@ -3170,6 +3175,7 @@ app.delete('/api/virtual-assistants/:id/connect', requireAuth, (req, res) => {
   all[index] = { ...all[index], gmail: null };
   saveAssistants(all);
   forgetAccessToken(tokenKey(assistant));
+  stopAssistantWatch(assistant.id).catch(() => {});
   res.json(publicAssistant(all[index]));
 });
 
@@ -4337,6 +4343,25 @@ app.get('/api/recordings', requireAuth, async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Gmail push notifications (Pub/Sub → this endpoint)
+// ---------------------------------------------------------------------------
+app.post('/api/gmail-push', async (req, res) => {
+  const secret = process.env.GMAIL_PUSH_SECRET;
+  if (secret && req.query.secret !== secret) return res.status(401).end();
+  // Ack immediately — Pub/Sub retries on non-2xx, so we must respond before
+  // doing any async work that might fail.
+  res.status(204).end();
+  try {
+    const data = req.body?.message?.data;
+    if (!data) return;
+    const { emailAddress } = JSON.parse(Buffer.from(data, 'base64').toString('utf8'));
+    if (emailAddress) await handlePushNotification(emailAddress, assistantDeps);
+  } catch (err) {
+    console.error('[va] gmail-push error:', err.message);
+  }
+});
+
 // Health check
 // ---------------------------------------------------------------------------
 app.get('/api/health', (req, res) => res.json({ ok: true }));
@@ -4344,4 +4369,10 @@ app.get('/api/health', (req, res) => res.json({ ok: true }));
 app.listen(PORT, () => {
   console.log(`Calby server running on port ${PORT}`);
   startPolling(assistantDeps);
+  if (process.env.PUBSUB_TOPIC) {
+    renewWatches().catch(err => console.error('[va] initial watch renewal failed:', err.message));
+    // Renew daily so watches never expire (they last ~7 days).
+    setInterval(() => renewWatches().catch(err => console.error('[va] watch renewal failed:', err.message)),
+      24 * 60 * 60 * 1000).unref?.();
+  }
 });

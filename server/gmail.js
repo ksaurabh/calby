@@ -138,6 +138,23 @@ export async function markRead(token, id) {
   });
 }
 
+/**
+ * Ask Gmail to push a Pub/Sub notification to topicName whenever the inbox
+ * changes. Returns { historyId, expiration } where expiration is ms since
+ * epoch (~7 days out). Must be renewed before it expires.
+ */
+export async function watchInbox(token, topicName) {
+  return gmailFetch(token, '/watch', {
+    method: 'POST',
+    body: JSON.stringify({ topicName, labelIds: ['INBOX'], labelFilterBehavior: 'INCLUDE' }),
+  });
+}
+
+/** Cancel an active watch. Safe to call even if no watch is set. */
+export async function stopWatch(token) {
+  return gmailFetch(token, '/stop', { method: 'POST' }).catch(() => {});
+}
+
 // RFC 2047 encoding for header values that aren't plain ASCII.
 function encodeHeader(value) {
   if (/^[\x00-\x7F]*$/.test(value)) return value;
