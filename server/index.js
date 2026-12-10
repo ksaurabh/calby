@@ -628,6 +628,47 @@ function ownCommitmentTypeIds(email, ids) {
   return [...new Set(ids.filter(id => mine.has(id)))];
 }
 
+// Validate and normalise a list of organizers (email + weight).
+// Organizers must be well-formed email addresses; weight is clamped to [1, 100].
+function cleanOrganizers(organizers) {
+  if (!Array.isArray(organizers)) return [];
+  return organizers
+    .filter(o => o && /^[^\s@]+@[^\s@]+$/.test(String(o.email || '').trim()))
+    .map(o => ({ email: String(o.email).trim().toLowerCase(), weight: Math.max(1, Math.min(100, Number(o.weight) || 1)) }))
+    .filter((o, i, arr) => arr.findIndex(x => x.email === o.email) === i);
+}
+
+// Validate a plain list of CC email addresses.
+function cleanCcEmails(emails) {
+  if (!Array.isArray(emails)) return [];
+  return [...new Set(
+    emails.map(e => String(e || '').trim().toLowerCase()).filter(e => /^[^\s@]+@[^\s@]+$/.test(e))
+  )];
+}
+
+// Pick the best organizer from eventType.organizers for a new booking.
+// Selects the available organizer whose actual booking share is furthest below
+// their target share (i.e. weighted least-loaded).
+function pickOrganizer(eventType, startIso, perOrganizerDays) {
+  const organizers = eventType.organizers || [];
+  if (!organizers.length) return null;
+  const available = organizers.filter(o => slotIsAvailable(startIso, perOrganizerDays[o.email] || []));
+  if (!available.length) return null;
+  const bookings = getBookings().filter(b => b.eventTypeId === eventType.id && b.status !== 'cancelled');
+  const totalWeight = organizers.reduce((s, o) => s + o.weight, 0);
+  const totalBookings = bookings.length;
+  let best = available[0];
+  let bestScore = -Infinity;
+  for (const org of available) {
+    const orgCount = bookings.filter(b => b.organizerEmail === org.email).length;
+    const targetRatio = org.weight / totalWeight;
+    const actualRatio = totalBookings > 0 ? orgCount / totalBookings : 0;
+    const score = targetRatio - actualRatio;
+    if (score > bestScore) { bestScore = score; best = org; }
+  }
+  return best.email;
+}
+
 // Which meeting length to use: the requested one when it is on offer, the
 // event type's default otherwise. Returns null for an unsupported request.
 function resolveDuration(eventType, requested) {
@@ -1546,6 +1587,7 @@ app.post('/api/event-types', requireAuth, async (req, res) => {
   });
   const now = new Date().toISOString();
   const eventTypes = getEventTypes();
+  const organizerMode = req.body.organizerMode === 'multiple' ? 'multiple' : 'single';
   const eventType = {
     id: generateId('evt'),
     ownerEmail: req.user.email.toLowerCase(),
@@ -1559,6 +1601,9 @@ app.post('/api/event-types', requireAuth, async (req, res) => {
     description: req.body.description?.trim() || '',
     guidance,
     slug: generatePublicSlug(),
+    organizerMode,
+    organizers: organizerMode === 'multiple' ? cleanOrganizers(req.body.organizers) : [],
+    ccEmails: cleanCcEmails(req.body.ccEmails),
     rules,
     rulesSource: source,
     rulesUpdatedAt: now,
@@ -1601,6 +1646,9 @@ app.put('/api/event-types/:id', requireAuth, async (req, res) => {
     rulesUpdatedAt = now;
   }
 
+  const updatedOrganizerMode = req.body.organizerMode === 'multiple' ? 'multiple'
+    : req.body.organizerMode === 'single' ? 'single'
+    : (current.organizerMode || 'single');
   eventTypes[index] = {
     ...current,
     name: req.body.name?.trim() || current.name,
@@ -1615,6 +1663,11 @@ app.put('/api/event-types/:id', requireAuth, async (req, res) => {
     description: req.body.description?.trim() ?? current.description,
     guidance,
     active: typeof req.body.active === 'boolean' ? req.body.active : current.active,
+    organizerMode: updatedOrganizerMode,
+    organizers: req.body.organizers !== undefined
+      ? (updatedOrganizerMode === 'multiple' ? cleanOrganizers(req.body.organizers) : [])
+      : (current.organizers || []),
+    ccEmails: req.body.ccEmails !== undefined ? cleanCcEmails(req.body.ccEmails) : (current.ccEmails || []),
     rules,
     rulesSource,
     rulesUpdatedAt,
@@ -2004,6 +2057,37 @@ const oneOffView = l => ({
   rangeEnd: l.rangeEnd || null,
 });
 
+app.get('/api/event-types/:id/organizer-slots', requireAuth, async (req, res) => {
+  const eventType = ownEventType(req);
+  if (!eventType) return res.status(404).json({ error: 'Event type not found' });
+
+  const now = new Date();
+  const end7 = new Date(now.getTime() + 7 * 86400_000).toISOString().slice(0, 10);
+  const end14 = new Date(now.getTime() + 14 * 86400_000).toISOString().slice(0, 10);
+
+  // Build the list of organizers to report on.
+  const isMulti = eventType.organizerMode === 'multiple' && eventType.organizers?.length;
+  const orgEmails = isMulti
+    ? eventType.organizers.map(o => o.email)
+    : [eventType.ownerEmail];
+
+  const results = await Promise.all(orgEmails.map(async orgEmail => {
+    const user = findUser(orgEmail);
+    const name = user?.name || orgEmail;
+    try {
+      const syntheticEt = { ...eventType, ownerEmail: orgEmail, colleagueEmails: [] };
+      const { days } = await availabilityFor(syntheticEt, { calendarCache: 'use' });
+      const slots7 = days.filter(d => d.date <= end7).reduce((s, d) => s + d.slots.length, 0);
+      const slots14 = days.filter(d => d.date <= end14).reduce((s, d) => s + d.slots.length, 0);
+      return { email: orgEmail, name, slots7, slots14 };
+    } catch (err) {
+      return { email: orgEmail, name, slots7: 0, slots14: 0, error: err.message };
+    }
+  }));
+
+  res.json({ organizers: results });
+});
+
 app.get('/api/event-types/:id/one-off-links', requireAuth, (req, res) => {
   const eventType = ownEventType(req);
   if (!eventType) return res.status(404).json({ error: 'Event type not found' });
@@ -2150,6 +2234,29 @@ app.get('/api/event-types/:id/quick-preview', requireAuth, async (req, res) => {
   }
 });
 
+// Merge days from multiple organizers: union of all slots, deduped by start time.
+function mergeOrganizerDays(allDays) {
+  const byDate = new Map();
+  for (const days of allDays) {
+    for (const day of days) {
+      if (!byDate.has(day.date)) {
+        byDate.set(day.date, { date: day.date, slots: [] });
+      }
+      const existing = byDate.get(day.date);
+      const knownStarts = new Set(existing.slots.map(s => s.start));
+      for (const slot of day.slots) {
+        if (!knownStarts.has(slot.start)) {
+          existing.slots.push(slot);
+          knownStarts.add(slot.start);
+        }
+      }
+    }
+  }
+  return [...byDate.values()]
+    .map(d => ({ ...d, slots: d.slots.sort((a, b) => a.start.localeCompare(b.start)) }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
 app.get('/api/book/:slug', async (req, res) => {
   const { eventType, oneOff, error: slugError } = resolveSlug(req.params.slug);
   if (!eventType) return res.status(404).json({ error: slugError });
@@ -2158,8 +2265,24 @@ app.get('/api/book/:slug', async (req, res) => {
   if (!durationMinutes) return res.status(400).json({ error: 'That meeting length is not offered' });
 
   const owner = findUser(eventType.ownerEmail);
+  const isMulti = eventType.organizerMode === 'multiple' && eventType.organizers?.length;
   try {
-    let { days } = await availabilityFor(eventType, { durationMinutes });
+    let days;
+    if (isMulti) {
+      const perOrg = await Promise.all(
+        eventType.organizers.map(async o => {
+          try {
+            const { days: d } = await availabilityFor({ ...eventType, ownerEmail: o.email, colleagueEmails: [] }, { durationMinutes });
+            return d;
+          } catch {
+            return [];
+          }
+        })
+      );
+      days = mergeOrganizerDays(perOrg);
+    } else {
+      ({ days } = await availabilityFor(eventType, { durationMinutes }));
+    }
     if (oneOff?.rangeStart || oneOff?.rangeEnd) {
       days = days.filter(d =>
         (!oneOff.rangeStart || d.date >= oneOff.rangeStart) &&
@@ -2197,16 +2320,51 @@ app.post('/api/book/:slug', async (req, res) => {
   }
   let bookedId = null;
   try {
-    // Re-check against the live calendar: the slot may have been taken between
-    // the page loading and this submission.
-    const { days, token } = await availabilityFor(eventType, { durationMinutes });
-    if (!slotIsAvailable(new Date(start).toISOString(), days)) {
-      return res.status(409).json({ error: 'That time was just taken. Please pick another slot.' });
+    // For multi-organizer: re-compute per-organizer availability live, pick organizer,
+    // verify they are free, use their token. For single: existing behaviour.
+    const isMultiOrg = eventType.organizerMode === 'multiple' && eventType.organizers?.length;
+    let bookingToken, organizerEmail;
+    if (isMultiOrg) {
+      const perOrgDays = {};
+      const perOrgTokens = {};
+      await Promise.all(eventType.organizers.map(async o => {
+        try {
+          const result = await availabilityFor({ ...eventType, ownerEmail: o.email, colleagueEmails: [] }, { durationMinutes });
+          perOrgDays[o.email] = result.days;
+          perOrgTokens[o.email] = result.token;
+        } catch {
+          perOrgDays[o.email] = [];
+        }
+      }));
+      // Verify at least one organizer has the slot free.
+      const anyFree = eventType.organizers.some(o => slotIsAvailable(new Date(start).toISOString(), perOrgDays[o.email] || []));
+      if (!anyFree) {
+        return res.status(409).json({ error: 'That time was just taken. Please pick another slot.' });
+      }
+      organizerEmail = pickOrganizer(eventType, new Date(start).toISOString(), perOrgDays);
+      if (!organizerEmail) {
+        return res.status(409).json({ error: 'No organizer is available at that time.' });
+      }
+      bookingToken = perOrgTokens[organizerEmail];
+      if (!bookingToken) {
+        const orgCalendar = calendarFor(organizerEmail);
+        if (!orgCalendar?.refreshToken) return res.status(409).json({ error: `Organizer ${organizerEmail} has no connected calendar.` });
+        bookingToken = await accessTokenFor(organizerEmail, orgCalendar.refreshToken);
+      }
+    } else {
+      // Re-check against the live calendar: the slot may have been taken between
+      // the page loading and this submission.
+      const { days, token } = await availabilityFor(eventType, { durationMinutes });
+      if (!slotIsAvailable(new Date(start).toISOString(), days)) {
+        return res.status(409).json({ error: 'That time was just taken. Please pick another slot.' });
+      }
+      bookingToken = token;
+      organizerEmail = eventType.ownerEmail;
     }
 
     const startDate = new Date(start);
     const endDate = new Date(startDate.getTime() + durationMinutes * 60_000);
-    const owner = findUser(eventType.ownerEmail);
+    const owner = findUser(organizerEmail);
 
     const manageToken = generateManageToken();
     const publicName = externalNameOf(eventType);
@@ -2217,7 +2375,7 @@ app.post('/api/book/:slug', async (req, res) => {
     let zoom = null;
     let zoomError = null;
     if (eventType.meetingLocation === 'zoom') {
-      const creds = recordingCredsFor(eventType.ownerEmail).zoom;
+      const creds = recordingCredsFor(organizerEmail).zoom;
       if (!creds) {
         zoomError = 'Zoom is not connected on the Settings page.';
       } else {
@@ -2233,10 +2391,10 @@ app.post('/api/book/:slug', async (req, res) => {
           zoomError = err.message;
         }
       }
-      if (zoomError) console.error(`[booking] Zoom meeting for ${eventType.ownerEmail} failed:`, zoomError);
+      if (zoomError) console.error(`[booking] Zoom meeting for ${organizerEmail} failed:`, zoomError);
     }
 
-    const event = await createEvent(token, {
+    const event = await createEvent(bookingToken, {
       summary: `${publicName} — ${name}`,
       description: eventDescription({
         eventTypeName: publicName,
@@ -2251,6 +2409,7 @@ app.post('/api/book/:slug', async (req, res) => {
       end: endDate,
       timeZone: eventType.rules.timezone,
       attendee: { email, name },
+      ccEmails: eventType.ccEmails || [],
     });
 
     const booking = {
@@ -2261,6 +2420,7 @@ app.post('/api/book/:slug', async (req, res) => {
       eventTypeName: eventType.name,
       eventTypeExternalName: publicName,
       ownerEmail: eventType.ownerEmail,
+      organizerEmail,
       name,
       email,
       notes,

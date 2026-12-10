@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { OneOffLinks } from './OneOffLinks';
-import type { CalendarStatus, Colleague, CommitmentType, EventType, MeetingLocation } from '../../types';
+import type { CalendarStatus, Colleague, CommitmentType, EventType, MeetingLocation, Organizer } from '../../types';
 import { api } from '../../utils/api';
 import { navigate } from '../../utils/navigate';
 import { useLinkFont } from '../../utils/preferences';
 import { Button, Modal } from '../common';
 import { EventTypeForm } from './EventTypeForm';
+
+type OrganizerSlot = { email: string; name: string; slots7: number; slots14: number; error?: string };
+type SlotCounts = Record<string, { organizers: OrganizerSlot[]; loaded: boolean; error?: string }>;
 
 const API_URL = import.meta.env.VITE_API_URL || '';
 
@@ -51,6 +54,7 @@ export function EventTypesPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [slotCounts, setSlotCounts] = useState<SlotCounts>({});
 
   const load = useCallback(async () => {
     try {
@@ -66,6 +70,12 @@ export function EventTypesPage() {
       setCommitmentTypes(commitments.commitmentTypes);
       setColleagues(team.colleagues);
       setZoomConnected(!!integrations?.zoom.connected);
+      // Load slot counts in the background — don't block render.
+      for (const et of eventTypes) {
+        api.organizerSlots(et.id)
+          .then(data => setSlotCounts(prev => ({ ...prev, [et.id]: { organizers: data.organizers, loaded: true } })))
+          .catch(err => setSlotCounts(prev => ({ ...prev, [et.id]: { organizers: [], loaded: true, error: (err as Error).message } })));
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -131,6 +141,9 @@ export function EventTypesPage() {
     bookOverCommitmentTypeIds: string[];
     colleagueEmails: string[];
     meetingLocation: MeetingLocation;
+    organizerMode: 'single' | 'multiple';
+    organizers: Organizer[];
+    ccEmails: string[];
   }) => {
     if (editing) {
       await api.updateEventType(editing.id, values);
@@ -269,6 +282,35 @@ export function EventTypesPage() {
                       ))}
                     </p>
                   )}
+                  {(() => {
+                    const sc = slotCounts[eventType.id];
+                    if (!sc?.loaded) return (
+                      <p className="text-xs text-gray-400 mt-1">Loading slot counts…</p>
+                    );
+                    if (sc.error) return null;
+                    if (sc.organizers.length === 0) return null;
+                    const isMulti = eventType.organizerMode === 'multiple' && sc.organizers.length > 1;
+                    return (
+                      <div className="mt-1 space-y-0.5">
+                        {isMulti ? sc.organizers.map(o => (
+                          <p key={o.email} className="text-xs text-gray-500">
+                            <span className="font-medium text-gray-700">{o.name || o.email}:</span>{' '}
+                            {o.error
+                              ? <span className="text-amber-600">{o.error}</span>
+                              : <>{o.slots7} open next 7d &middot; {o.slots14} next 14d</>
+                            }
+                          </p>
+                        )) : (
+                          <p className="text-xs text-gray-500">
+                            {sc.organizers[0]?.error
+                              ? <span className="text-amber-600">{sc.organizers[0].error}</span>
+                              : <>{sc.organizers[0]?.slots7 ?? 0} open slots next 7 days &middot; {sc.organizers[0]?.slots14 ?? 0} next 14 days</>
+                            }
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
                 <div className="flex flex-col items-end gap-2 shrink-0">
                   <Button variant="ghost" onClick={() => navigate(`/preview/${eventType.id}`)}>

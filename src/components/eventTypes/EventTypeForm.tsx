@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { Colleague, CommitmentType, EventType, MeetingLocation } from '../../types';
+import type { Colleague, CommitmentType, EventType, MeetingLocation, Organizer } from '../../types';
 import { browserTimezone } from '../../utils/format';
 import { Button } from '../common';
 
@@ -19,6 +19,9 @@ interface EventTypeFormProps {
     bookOverCommitmentTypeIds: string[];
     colleagueEmails: string[];
     meetingLocation: MeetingLocation;
+    organizerMode: 'single' | 'multiple';
+    organizers: Organizer[];
+    ccEmails: string[];
   }) => Promise<void>;
   onCancel: () => void;
 }
@@ -40,6 +43,9 @@ export function EventTypeForm({ eventType, asNew = false, commitmentTypes, colle
   const [bookOver, setBookOver] = useState<string[]>(eventType?.bookOverCommitmentTypeIds || []);
   const [withColleagues, setWithColleagues] = useState<string[]>(eventType?.colleagueEmails || []);
   const [meetingLocation, setMeetingLocation] = useState<MeetingLocation>(eventType?.meetingLocation || 'none');
+  const [organizerMode, setOrganizerMode] = useState<'single' | 'multiple'>(eventType?.organizerMode || 'single');
+  const [organizers, setOrganizers] = useState<Organizer[]>(eventType?.organizers || []);
+  const [ccEmails, setCcEmails] = useState<string[]>(eventType?.ccEmails || []);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -58,6 +64,9 @@ export function EventTypeForm({ eventType, asNew = false, commitmentTypes, colle
         bookOverCommitmentTypeIds: bookOver,
         colleagueEmails: withColleagues,
         meetingLocation,
+        organizerMode,
+        organizers,
+        ccEmails,
       });
     } catch (err) {
       setError((err as Error).message);
@@ -232,6 +241,85 @@ export function EventTypeForm({ eventType, asNew = false, commitmentTypes, colle
           A time is only offered when everyone added here is free as well. Calby reads
           their free/busy times only — never the titles of their meetings — the same
           way Google Calendar shows them to you.
+        </p>
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-2">Organizer</label>
+        <div className="flex gap-2 mb-3">
+          {(['single', 'multiple'] as const).map(mode => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => setOrganizerMode(mode)}
+              className={`px-3 py-1.5 rounded-lg border text-sm ${
+                organizerMode === mode
+                  ? 'border-blue-600 bg-blue-50 text-blue-800'
+                  : 'border-gray-300 text-gray-700 hover:bg-gray-50'
+              }`}
+            >
+              {mode === 'single' ? 'Default (you)' : 'Multiple organizers'}
+            </button>
+          ))}
+        </div>
+        {organizerMode === 'multiple' && (
+          <div className="space-y-2">
+            {organizers.map((org, i) => (
+              <div key={org.email} className="flex items-center gap-2">
+                <span className="flex-1 text-sm bg-blue-50 border border-blue-200 rounded-full pl-3 pr-2 py-0.5 text-blue-900 truncate" title={org.email}>
+                  {colleagues.find(c => c.email === org.email)?.name || org.email}
+                </span>
+                <label className="flex items-center gap-1 text-xs text-gray-500 shrink-0">
+                  Weight
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    className="w-14 rounded border border-gray-300 px-2 py-0.5 text-sm text-center focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none"
+                    value={org.weight}
+                    onChange={e => {
+                      const v = Math.max(1, Math.min(100, Number(e.target.value) || 1));
+                      setOrganizers(list => list.map((o, j) => j === i ? { ...o, weight: v } : o));
+                    }}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="rounded-full w-5 h-5 text-blue-500 hover:bg-blue-100 hover:text-blue-800 text-sm leading-none shrink-0"
+                  onClick={() => setOrganizers(list => list.filter((_, j) => j !== i))}
+                  aria-label={`Remove ${org.email}`}
+                >
+                  &times;
+                </button>
+              </div>
+            ))}
+            <ColleaguePicker
+              colleagues={colleagues.filter(c => !organizers.some(o => o.email === c.email))}
+              selected={[]}
+              onChange={emails => {
+                const email = emails[0];
+                if (email && !organizers.some(o => o.email === email)) {
+                  setOrganizers(list => [...list, { email, weight: 1 }]);
+                }
+              }}
+            />
+            <p className="text-xs text-gray-500">
+              Slots from all organizers&apos; calendars are merged. Bookings are assigned by weight
+              (default 1 = equal share / round-robin). Each organizer must be a Calby user with a
+              connected calendar.
+            </p>
+          </div>
+        )}
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          CC these people on every booking{' '}
+          <span className="text-gray-400 font-normal">(optional)</span>
+        </label>
+        <ColleaguePicker colleagues={colleagues} selected={ccEmails} onChange={setCcEmails} />
+        <p className="text-xs text-gray-500 mt-1">
+          Added as calendar attendees. They receive the invite and can see the event.
         </p>
       </div>
 

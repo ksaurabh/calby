@@ -315,6 +315,12 @@ export interface SchedulingRules {
   summary: string;
 }
 
+export interface Organizer {
+  email: string;
+  /** Relative booking weight; 1 = equal share (round-robin). */
+  weight: number;
+}
+
 export interface EventType {
   id: string;
   ownerEmail: string;
@@ -333,6 +339,12 @@ export interface EventType {
   colleagueEmails: string[];
   /** "zoom" creates a Zoom meeting for each booking and puts it in the invite. */
   meetingLocation?: MeetingLocation;
+  /** 'single' = owner only (default); 'multiple' = round-robin / weighted pool. */
+  organizerMode: 'single' | 'multiple';
+  /** Ordered list of organizers for multi-organizer mode. */
+  organizers: Organizer[];
+  /** Extra email addresses added as CC attendees on every booking. */
+  ccEmails: string[];
   rules: SchedulingRules;
   rulesSource: 'claude' | 'text';
   rulesUpdatedAt: string;
@@ -351,6 +363,9 @@ export interface EventTypeInput {
   bookOverCommitmentTypeIds?: string[];
   colleagueEmails?: string[];
   meetingLocation?: MeetingLocation;
+  organizerMode?: 'single' | 'multiple';
+  organizers?: Organizer[];
+  ccEmails?: string[];
 }
 
 export type MeetingLocation = 'none' | 'zoom';

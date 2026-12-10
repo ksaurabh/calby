@@ -167,6 +167,11 @@ export const api = {
   deleteEventType: (id: string) =>
     request<{ success: boolean }>(`/api/event-types/${id}`, { method: 'DELETE' }),
 
+  organizerSlots: (eventTypeId: string) =>
+    request<{
+      organizers: Array<{ email: string; name: string; slots7: number; slots14: number; error?: string }>;
+    }>(`/api/event-types/${eventTypeId}/organizer-slots`),
+
   // Steps a slow request has gone through so far (see progressId params).
   progress: (id: string) =>
     request<{ steps: { message: string; offsetMs: number }[]; elapsedMs: number }>(
