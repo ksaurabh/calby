@@ -21,18 +21,23 @@ function minutesToLabel(minutes: number) {
   return m ? `${hour12}:${String(m).padStart(2, '0')}${suffix}` : `${hour12}${suffix}`;
 }
 
-function rulesSummary(eventType: EventType) {
+function rulesSummary(eventType: EventType, verbose = false) {
   const r = eventType.rules;
   const days = r.weekdays.length === 7 ? 'every day' : r.weekdays.map(d => DAY_NAMES[d]).join(', ');
   const lengths = r.durationOptions?.length ? r.durationOptions : [r.durationMinutes];
-  const parts = [
+  const parts = verbose ? [
+    `${lengths.join(' / ')} min`,
+    days,
+    `${minutesToLabel(r.startMinute)}–${minutesToLabel(r.endMinute)} ${r.timezone}`,
+    `${r.horizonWeeks} week${r.horizonWeeks === 1 ? '' : 's'} ahead`,
+  ] : [
     `${lengths.join('/')}m`,
     days,
     `${minutesToLabel(r.startMinute)}–${minutesToLabel(r.endMinute)} ${r.timezone}`,
     `${r.horizonWeeks}wk`,
   ];
-  if (r.minNoticeHours) parts.push(`${r.minNoticeHours}h notice`);
-  if (r.bufferMinutes) parts.push(`${r.bufferMinutes}m buffer`);
+  if (r.minNoticeHours) parts.push(verbose ? `${r.minNoticeHours}h notice` : `${r.minNoticeHours}h notice`);
+  if (r.bufferMinutes) parts.push(verbose ? `${r.bufferMinutes} min buffer` : `${r.bufferMinutes}m buffer`);
   if (r.maxPerDay) parts.push(`max ${r.maxPerDay}/day`);
   return parts.join(' · ');
 }
@@ -120,10 +125,12 @@ function CompactCard({
   commitmentTypes,
   isDragging,
   isDragOver,
+  isSelected,
   onDragStart,
   onDragOver,
   onDrop,
   onDragEnd,
+  onClick,
   onEdit,
   onClone,
   onToggleActive,
@@ -135,10 +142,12 @@ function CompactCard({
   commitmentTypes: CommitmentType[];
   isDragging: boolean;
   isDragOver: boolean;
+  isSelected: boolean;
   onDragStart: () => void;
   onDragOver: (e: React.DragEvent) => void;
   onDrop: () => void;
   onDragEnd: () => void;
+  onClick: () => void;
   onEdit: () => void;
   onClone: () => void;
   onToggleActive: () => void;
@@ -152,26 +161,39 @@ function CompactCard({
 
   return (
     <div
-      draggable
-      onDragStart={onDragStart}
       onDragOver={onDragOver}
       onDrop={onDrop}
       onDragEnd={onDragEnd}
+      onClick={onClick}
       className={[
-        'group relative bg-white rounded-lg border p-3 cursor-grab select-none transition-all',
+        'group relative bg-white rounded-lg border p-3 transition-all cursor-pointer',
         isDragging ? 'opacity-30' : '',
-        isDragOver ? 'border-blue-400 ring-2 ring-blue-200' : 'border-gray-200 hover:border-gray-300 hover:shadow-sm',
+        isSelected ? 'border-blue-500 ring-2 ring-blue-100' : isDragOver ? 'border-blue-400 ring-2 ring-blue-200' : 'border-gray-200 hover:border-gray-300 hover:shadow-sm',
       ].join(' ')}
     >
-      {/* Row 1: title + status + menu */}
+      {/* Row 1: drag handle + title + status + menu */}
       <div className="flex items-start gap-1 mb-1">
+        {/* Drag handle — only this triggers drag */}
+        <div
+          draggable
+          onDragStart={e => { e.stopPropagation(); onDragStart(); }}
+          className="shrink-0 mt-0.5 cursor-grab text-gray-300 hover:text-gray-500 select-none"
+          onClick={e => e.stopPropagation()}
+          title="Drag to reorder"
+        >
+          <svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor">
+            <circle cx="2.5" cy="2.5" r="1.5"/><circle cx="7.5" cy="2.5" r="1.5"/>
+            <circle cx="2.5" cy="7" r="1.5"/><circle cx="7.5" cy="7" r="1.5"/>
+            <circle cx="2.5" cy="11.5" r="1.5"/><circle cx="7.5" cy="11.5" r="1.5"/>
+          </svg>
+        </div>
         <h3 className="flex-1 min-w-0 text-sm font-semibold text-gray-900 leading-tight truncate">
           {eventType.name}
         </h3>
         {!eventType.active && (
           <span className="shrink-0 text-[10px] px-1.5 py-0 rounded-full bg-gray-100 text-gray-400 mt-0.5">paused</span>
         )}
-        <div className="shrink-0 opacity-0 group-hover:opacity-100 transition-opacity -mt-0.5 -mr-0.5">
+        <div className="shrink-0 opacity-0 group-hover:opacity-100 transition-opacity -mt-0.5 -mr-0.5" onClick={e => e.stopPropagation()}>
           <CardMenu
             eventType={eventType}
             onEdit={onEdit}
@@ -209,6 +231,172 @@ function CompactCard({
   );
 }
 
+// --- Detail panel (shown to the right when a compact card is selected) ---
+function DetailPanel({
+  eventType,
+  commitmentTypes,
+  colleagues,
+  linkFont,
+  slotCounts,
+  copied,
+  onClose,
+  onEdit,
+  onClone,
+  onToggleActive,
+  onDelete,
+  onCopyLink,
+  onPreview,
+  onQuickPreview,
+}: {
+  eventType: EventType;
+  commitmentTypes: CommitmentType[];
+  colleagues: Colleague[];
+  linkFont: string;
+  slotCounts: SlotCounts;
+  copied: string | null;
+  onClose: () => void;
+  onEdit: () => void;
+  onClone: () => void;
+  onToggleActive: () => void;
+  onDelete: () => void;
+  onCopyLink: () => void;
+  onPreview: () => void;
+  onQuickPreview: () => void;
+}) {
+  const bookingUrl = `${window.location.origin}/book/${eventType.slug}`;
+  const sc = slotCounts[eventType.id];
+  const bookOver = (eventType.bookOverCommitmentTypeIds || [])
+    .map(id => commitmentTypes.find(t => t.id === id)).filter(Boolean) as CommitmentType[];
+
+  return (
+    <div className="bg-white rounded-xl border border-gray-200 flex flex-col overflow-hidden" style={{ maxHeight: 'calc(100vh - 220px)' }}>
+      {/* Header */}
+      <div className="flex items-start gap-2 px-4 pt-4 pb-3 border-b border-gray-100 shrink-0">
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2 className="font-semibold text-gray-900 text-sm leading-tight">{eventType.name}</h2>
+            {!eventType.active && <span className="text-xs px-2 py-0 rounded-full bg-gray-100 text-gray-400">paused</span>}
+          </div>
+          {eventType.externalName && eventType.externalName !== eventType.name && (
+            <p className="text-xs text-gray-500 mt-0.5">Guests see: <span className="text-gray-700">{eventType.externalName}</span></p>
+          )}
+        </div>
+        <button onClick={onClose} className="shrink-0 w-6 h-6 flex items-center justify-center rounded text-gray-400 hover:bg-gray-100 hover:text-gray-600 text-lg leading-none mt-0.5">&times;</button>
+      </div>
+
+      {/* Scrollable body */}
+      <div className="overflow-y-auto flex-1 px-4 py-3 space-y-3 text-xs">
+
+        {/* Description */}
+        {eventType.description && (
+          <p className="text-gray-600">{eventType.description}</p>
+        )}
+
+        {/* Guidance */}
+        <div>
+          <p className="text-gray-400 uppercase tracking-wide font-medium text-[10px] mb-0.5">Guidance</p>
+          <p className="text-gray-700 italic">"{eventType.guidance}"</p>
+        </div>
+
+        {/* Rules */}
+        <div>
+          <p className="text-gray-400 uppercase tracking-wide font-medium text-[10px] mb-0.5">Agent read this as</p>
+          <p className="text-gray-700 leading-relaxed">{rulesSummary(eventType, true)}</p>
+          {eventType.rulesSource === 'text' && <p className="text-amber-600 mt-0.5">Parsed without the model</p>}
+          {eventType.rules.summary && <p className="text-gray-500 mt-0.5">{eventType.rules.summary}</p>}
+        </div>
+
+        {/* Book over */}
+        {bookOver.length > 0 && (
+          <div>
+            <p className="text-gray-400 uppercase tracking-wide font-medium text-[10px] mb-1">OK to book over</p>
+            <div className="flex flex-wrap gap-1">
+              {bookOver.map(t => (
+                <span key={t.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-xs"
+                  style={{ backgroundColor: `${t.color}18`, borderColor: t.color, color: t.color }}>
+                  {t.name}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Colleagues */}
+        {eventType.colleagueEmails?.length > 0 && (
+          <div>
+            <p className="text-gray-400 uppercase tracking-wide font-medium text-[10px] mb-1">Also has to be free</p>
+            <div className="flex flex-wrap gap-1">
+              {eventType.colleagueEmails.map(email => (
+                <span key={email} className="inline-flex items-center px-2 py-0.5 rounded-full border border-gray-300 bg-gray-50 text-gray-700">
+                  {colleagues.find(c => c.email === email)?.name || email}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Slot counts */}
+        {sc && (
+          <div>
+            <p className="text-gray-400 uppercase tracking-wide font-medium text-[10px] mb-1">Open slots</p>
+            {!sc.loaded ? (
+              <p className="text-gray-400">Loading…</p>
+            ) : sc.error ? null : (
+              <div className="space-y-0.5">
+                {(eventType.organizerMode === 'multiple' && sc.organizers.length > 1 ? sc.organizers : sc.organizers.slice(0, 1)).map(o => (
+                  <p key={o.email} className="text-gray-700">
+                    {eventType.organizerMode === 'multiple' && sc.organizers.length > 1 && (
+                      <span className="text-gray-500">{o.name || o.email}: </span>
+                    )}
+                    {o.error
+                      ? <span className="text-amber-600">{o.error}</span>
+                      : <><span className="font-medium">{o.slots7}</span> next 7 days &middot; <span className="font-medium">{o.slots14}</span> next 14 days</>
+                    }
+                  </p>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Booking URL */}
+        <div>
+          <p className="text-gray-400 uppercase tracking-wide font-medium text-[10px] mb-1">Booking link</p>
+          <code className={`block truncate ${linkFont} bg-gray-50 rounded px-2 py-1.5 text-gray-700`}>{bookingUrl}</code>
+        </div>
+      </div>
+
+      {/* Action bar */}
+      <div className="shrink-0 border-t border-gray-100 px-3 py-2 flex flex-wrap gap-1.5">
+        {[
+          ['Edit', onEdit, ''],
+          ['Clone', onClone, ''],
+          [eventType.active ? 'Pause' : 'Resume', onToggleActive, ''],
+          [copied === eventType.id ? 'Copied' : 'Copy link', onCopyLink, ''],
+          ['Preview', onPreview, ''],
+          ['Quick preview', onQuickPreview, ''],
+        ].map(([label, fn, cls]) => (
+          <button key={label as string}
+            className={`text-xs px-2.5 py-1 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 ${cls as string}`}
+            onClick={fn as () => void}>
+            {label as string}
+          </button>
+        ))}
+        <button
+          className="text-xs px-2.5 py-1 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-600 ml-auto"
+          onClick={onDelete}>
+          Delete
+        </button>
+      </div>
+
+      {/* One-off links */}
+      <div className="shrink-0 border-t border-gray-100 px-4 pb-3">
+        <OneOffLinks eventTypeId={eventType.id} />
+      </div>
+    </div>
+  );
+}
+
 export function EventTypesPage() {
   const linkFont = useLinkFont().className;
   const [eventTypes, setEventTypes] = useState<EventType[]>([]);
@@ -230,6 +418,9 @@ export function EventTypesPage() {
     (localStorage.getItem('et-view') as 'compact' | 'expanded') || 'compact'
   );
 
+  // Selected card for detail panel
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
   // Drag-to-reorder
   const [order, setOrder] = useState<string[]>(() => {
     try { return JSON.parse(localStorage.getItem('et-order') || '[]'); } catch { return []; }
@@ -242,6 +433,8 @@ export function EventTypesPage() {
     const idx = new Map(order.map((id, i) => [id, i]));
     return [...eventTypes].sort((a, b) => (idx.get(a.id) ?? 9999) - (idx.get(b.id) ?? 9999));
   }, [eventTypes, order]);
+
+  const selected = useMemo(() => sortedEventTypes.find(e => e.id === selectedId) ?? null, [sortedEventTypes, selectedId]);
 
   const reorderById = (fromId: string, toId: string) => {
     if (fromId === toId) return;
@@ -415,27 +608,53 @@ export function EventTypesPage() {
           </p>
         </div>
       ) : view === 'compact' ? (
-        /* ── Compact 3-column draggable grid ── */
-        <div className="grid grid-cols-3 gap-3">
-          {sortedEventTypes.map(et => (
-            <CompactCard
-              key={et.id}
-              eventType={et}
-              commitmentTypes={commitmentTypes}
-              isDragging={dragId === et.id}
-              isDragOver={dragOverId === et.id}
-              onDragStart={() => setDragId(et.id)}
-              onDragOver={e => { e.preventDefault(); if (dragOverId !== et.id) setDragOverId(et.id); }}
-              onDrop={() => { if (dragId) reorderById(dragId, et.id); setDragId(null); setDragOverId(null); }}
-              onDragEnd={() => { setDragId(null); setDragOverId(null); }}
-              onEdit={() => openEdit(et)}
-              onClone={() => startClone(et)}
-              onToggleActive={() => toggleActive(et)}
-              onDelete={() => remove(et)}
-              onCopyLink={() => copyLink(et)}
-              onPreview={() => navigate(`/preview/${et.id}`)}
-            />
-          ))}
+        /* ── Compact grid + optional detail panel ── */
+        <div className={`flex gap-4 items-start ${selected ? '' : ''}`}>
+          <div className="flex-1 min-w-0">
+            <div className={`grid gap-3 ${selected ? 'grid-cols-2' : 'grid-cols-3'}`}>
+              {sortedEventTypes.map(et => (
+                <CompactCard
+                  key={et.id}
+                  eventType={et}
+                  commitmentTypes={commitmentTypes}
+                  isDragging={dragId === et.id}
+                  isDragOver={dragOverId === et.id}
+                  isSelected={selectedId === et.id}
+                  onDragStart={() => setDragId(et.id)}
+                  onDragOver={e => { e.preventDefault(); if (dragOverId !== et.id) setDragOverId(et.id); }}
+                  onDrop={() => { if (dragId) reorderById(dragId, et.id); setDragId(null); setDragOverId(null); }}
+                  onDragEnd={() => { setDragId(null); setDragOverId(null); }}
+                  onClick={() => setSelectedId(id => id === et.id ? null : et.id)}
+                  onEdit={() => openEdit(et)}
+                  onClone={() => startClone(et)}
+                  onToggleActive={() => toggleActive(et)}
+                  onDelete={() => remove(et)}
+                  onCopyLink={() => copyLink(et)}
+                  onPreview={() => navigate(`/preview/${et.id}`)}
+                />
+              ))}
+            </div>
+          </div>
+          {selected && (
+            <div className="w-80 shrink-0 sticky top-4">
+              <DetailPanel
+                eventType={selected}
+                commitmentTypes={commitmentTypes}
+                colleagues={colleagues}
+                linkFont={linkFont}
+                slotCounts={slotCounts}
+                copied={copied}
+                onClose={() => setSelectedId(null)}
+                onEdit={() => openEdit(selected)}
+                onClone={() => startClone(selected)}
+                onToggleActive={() => toggleActive(selected)}
+                onDelete={() => remove(selected)}
+                onCopyLink={() => copyLink(selected)}
+                onPreview={() => navigate(`/preview/${selected.id}`)}
+                onQuickPreview={() => navigate(`/quick-preview/${selected.id}`)}
+              />
+            </div>
+          )}
         </div>
       ) : (
         /* ── Expanded list (original layout) ── */
@@ -443,20 +662,30 @@ export function EventTypesPage() {
           {sortedEventTypes.map(eventType => (
             <div
               key={eventType.id}
-              draggable
-              onDragStart={() => setDragId(eventType.id)}
               onDragOver={e => { e.preventDefault(); setDragOverId(eventType.id); }}
               onDrop={() => { if (dragId) reorderById(dragId, eventType.id); setDragId(null); setDragOverId(null); }}
               onDragEnd={() => { setDragId(null); setDragOverId(null); }}
               className={[
-                'bg-white rounded-xl border p-5 cursor-grab',
+                'bg-white rounded-xl border p-5',
                 dragId === eventType.id ? 'opacity-30' : '',
                 dragOverId === eventType.id ? 'border-blue-400 ring-2 ring-blue-200' : 'border-gray-200',
               ].join(' ')}
             >
               <div className="flex items-start justify-between gap-4">
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
+                    <div
+                      draggable
+                      onDragStart={e => { e.stopPropagation(); setDragId(eventType.id); }}
+                      className="shrink-0 cursor-grab text-gray-300 hover:text-gray-500 select-none"
+                      title="Drag to reorder"
+                    >
+                      <svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor">
+                        <circle cx="2.5" cy="2.5" r="1.5"/><circle cx="7.5" cy="2.5" r="1.5"/>
+                        <circle cx="2.5" cy="7" r="1.5"/><circle cx="7.5" cy="7" r="1.5"/>
+                        <circle cx="2.5" cy="11.5" r="1.5"/><circle cx="7.5" cy="11.5" r="1.5"/>
+                      </svg>
+                    </div>
                     <h3 className="font-semibold text-gray-900">{eventType.name}</h3>
                     {!eventType.active && (
                       <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">paused</span>
