@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { OneOffLinks } from './OneOffLinks';
 import type { CalendarStatus, Colleague, CommitmentType, EventType, MeetingLocation, Organizer } from '../../types';
 import { api } from '../../utils/api';
@@ -11,7 +11,6 @@ type OrganizerSlot = { email: string; name: string; slots7: number; slots14: num
 type SlotCounts = Record<string, { organizers: OrganizerSlot[]; loaded: boolean; error?: string }>;
 
 const API_URL = import.meta.env.VITE_API_URL || '';
-
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 function minutesToLabel(minutes: number) {
@@ -22,21 +21,192 @@ function minutesToLabel(minutes: number) {
   return m ? `${hour12}:${String(m).padStart(2, '0')}${suffix}` : `${hour12}${suffix}`;
 }
 
-/** A plain-English readback of what the agent understood, so it can be checked. */
 function rulesSummary(eventType: EventType) {
   const r = eventType.rules;
   const days = r.weekdays.length === 7 ? 'every day' : r.weekdays.map(d => DAY_NAMES[d]).join(', ');
   const lengths = r.durationOptions?.length ? r.durationOptions : [r.durationMinutes];
   const parts = [
-    `${lengths.join(' / ')} min`,
+    `${lengths.join('/')}m`,
     days,
     `${minutesToLabel(r.startMinute)}–${minutesToLabel(r.endMinute)} ${r.timezone}`,
-    `${r.horizonWeeks} week${r.horizonWeeks === 1 ? '' : 's'} ahead`,
+    `${r.horizonWeeks}wk`,
   ];
   if (r.minNoticeHours) parts.push(`${r.minNoticeHours}h notice`);
-  if (r.bufferMinutes) parts.push(`${r.bufferMinutes} min buffer`);
+  if (r.bufferMinutes) parts.push(`${r.bufferMinutes}m buffer`);
   if (r.maxPerDay) parts.push(`max ${r.maxPerDay}/day`);
   return parts.join(' · ');
+}
+
+// --- Icons ---
+const IconGrid = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+    <rect x="1" y="1" width="6" height="6" rx="1"/><rect x="9" y="1" width="6" height="6" rx="1"/>
+    <rect x="1" y="9" width="6" height="6" rx="1"/><rect x="9" y="9" width="6" height="6" rx="1"/>
+  </svg>
+);
+const IconList = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+    <rect x="1" y="2" width="14" height="2.5" rx="1"/><rect x="1" y="6.75" width="14" height="2.5" rx="1"/>
+    <rect x="1" y="11.5" width="14" height="2.5" rx="1"/>
+  </svg>
+);
+
+// --- Compact card action menu ---
+function CardMenu({
+  eventType,
+  onEdit,
+  onClone,
+  onToggleActive,
+  onDelete,
+  onCopyLink,
+  onPreview,
+}: {
+  eventType: EventType;
+  onEdit: () => void;
+  onClone: () => void;
+  onToggleActive: () => void;
+  onDelete: () => void;
+  onCopyLink: () => void;
+  onPreview: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+
+  return (
+    <div ref={ref} className="relative" onClick={e => e.stopPropagation()}>
+      <button
+        className="w-6 h-6 flex items-center justify-center rounded text-gray-400 hover:bg-gray-100 hover:text-gray-700 text-base leading-none"
+        onClick={() => setOpen(o => !o)}
+        title="Actions"
+      >
+        &middot;&middot;&middot;
+      </button>
+      {open && (
+        <div className="absolute right-0 top-7 z-30 bg-white border border-gray-200 rounded-lg shadow-lg py-1 min-w-36 text-sm">
+          {[
+            ['Edit', onEdit],
+            ['Clone', onClone],
+            [eventType.active ? 'Pause' : 'Resume', onToggleActive],
+            ['Copy link', onCopyLink],
+            ['Preview slots', onPreview],
+            ['Delete', onDelete],
+          ].map(([label, fn]) => (
+            <button
+              key={label as string}
+              className={`block w-full text-left px-3 py-1.5 hover:bg-gray-50 ${label === 'Delete' ? 'text-red-600' : 'text-gray-700'}`}
+              onClick={() => { setOpen(false); (fn as () => void)(); }}
+            >
+              {label as string}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// --- Compact card ---
+function CompactCard({
+  eventType,
+  commitmentTypes,
+  isDragging,
+  isDragOver,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
+  onEdit,
+  onClone,
+  onToggleActive,
+  onDelete,
+  onCopyLink,
+  onPreview,
+}: {
+  eventType: EventType;
+  commitmentTypes: CommitmentType[];
+  isDragging: boolean;
+  isDragOver: boolean;
+  onDragStart: () => void;
+  onDragOver: (e: React.DragEvent) => void;
+  onDrop: () => void;
+  onDragEnd: () => void;
+  onEdit: () => void;
+  onClone: () => void;
+  onToggleActive: () => void;
+  onDelete: () => void;
+  onCopyLink: () => void;
+  onPreview: () => void;
+}) {
+  const bookOver = (eventType.bookOverCommitmentTypeIds || [])
+    .map(id => commitmentTypes.find(t => t.id === id))
+    .filter(Boolean) as CommitmentType[];
+
+  return (
+    <div
+      draggable
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onDragEnd={onDragEnd}
+      className={[
+        'group relative bg-white rounded-lg border p-3 cursor-grab select-none transition-all',
+        isDragging ? 'opacity-30' : '',
+        isDragOver ? 'border-blue-400 ring-2 ring-blue-200' : 'border-gray-200 hover:border-gray-300 hover:shadow-sm',
+      ].join(' ')}
+    >
+      {/* Row 1: title + status + menu */}
+      <div className="flex items-start gap-1 mb-1">
+        <h3 className="flex-1 min-w-0 text-sm font-semibold text-gray-900 leading-tight truncate">
+          {eventType.name}
+        </h3>
+        {!eventType.active && (
+          <span className="shrink-0 text-[10px] px-1.5 py-0 rounded-full bg-gray-100 text-gray-400 mt-0.5">paused</span>
+        )}
+        <div className="shrink-0 opacity-0 group-hover:opacity-100 transition-opacity -mt-0.5 -mr-0.5">
+          <CardMenu
+            eventType={eventType}
+            onEdit={onEdit}
+            onClone={onClone}
+            onToggleActive={onToggleActive}
+            onDelete={onDelete}
+            onCopyLink={onCopyLink}
+            onPreview={onPreview}
+          />
+        </div>
+      </div>
+
+      {/* Rows 2-3: rules summary */}
+      <p className="text-xs text-gray-500 leading-snug line-clamp-2 mb-1">
+        {rulesSummary(eventType)}
+        {eventType.rulesSource === 'text' && <span className="text-amber-500"> *</span>}
+      </p>
+
+      {/* Rows 4-5: book over */}
+      {bookOver.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1 mt-1">
+          <span className="text-[10px] text-gray-400 leading-none">books over</span>
+          {bookOver.map(t => (
+            <span
+              key={t.id}
+              className="inline-flex items-center gap-0.5 text-[10px] leading-none px-1.5 py-0.5 rounded-full border"
+              style={{ backgroundColor: `${t.color}18`, borderColor: `${t.color}80`, color: t.color }}
+            >
+              {t.name}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function EventTypesPage() {
@@ -48,13 +218,47 @@ export function EventTypesPage() {
   const [zoomConnected, setZoomConnected] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<EventType | null>(null);
-  // Cloning: the form starts from this event type but saves as a new one.
   const [cloneOf, setCloneOf] = useState<EventType | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [slotCounts, setSlotCounts] = useState<SlotCounts>({});
+
+  // View toggle: compact (default) or expanded list
+  const [view, setView] = useState<'compact' | 'expanded'>(() =>
+    (localStorage.getItem('et-view') as 'compact' | 'expanded') || 'compact'
+  );
+
+  // Drag-to-reorder
+  const [order, setOrder] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem('et-order') || '[]'); } catch { return []; }
+  });
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
+
+  const sortedEventTypes = useMemo(() => {
+    if (!order.length) return eventTypes;
+    const idx = new Map(order.map((id, i) => [id, i]));
+    return [...eventTypes].sort((a, b) => (idx.get(a.id) ?? 9999) - (idx.get(b.id) ?? 9999));
+  }, [eventTypes, order]);
+
+  const reorderById = (fromId: string, toId: string) => {
+    if (fromId === toId) return;
+    const ids = sortedEventTypes.map(e => e.id);
+    const fi = ids.indexOf(fromId);
+    const ti = ids.indexOf(toId);
+    if (fi < 0 || ti < 0) return;
+    ids.splice(fi, 1);
+    ids.splice(ti, 0, fromId);
+    setOrder(ids);
+    localStorage.setItem('et-order', JSON.stringify(ids));
+  };
+
+  const switchView = (v: 'compact' | 'expanded') => {
+    setView(v);
+    localStorage.setItem('et-view', v);
+  };
 
   const load = useCallback(async () => {
     try {
@@ -70,7 +274,6 @@ export function EventTypesPage() {
       setCommitmentTypes(commitments.commitmentTypes);
       setColleagues(team.colleagues);
       setZoomConnected(!!integrations?.zoom.connected);
-      // Load slot counts in the background — don't block render.
       for (const et of eventTypes) {
         api.organizerSlots(et.id)
           .then(data => setSlotCounts(prev => ({ ...prev, [et.id]: { organizers: data.organizers, loaded: true } })))
@@ -84,19 +287,11 @@ export function EventTypesPage() {
   }, []);
 
   useEffect(() => {
-    // Initial load; state settles once the fetches resolve.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     load();
-
-    // The calendar connect flow returns here with a status in the query string.
     const params = new URLSearchParams(window.location.search);
     const result = params.get('calendar');
     if (result) {
-      setNotice(
-        result === 'connected'
-          ? 'Google Calendar connected.'
-          : 'Could not connect Google Calendar. Please try again.'
-      );
+      setNotice(result === 'connected' ? 'Google Calendar connected.' : 'Could not connect Google Calendar. Please try again.');
       window.history.replaceState({}, '', '/event-types');
     }
   }, [load]);
@@ -114,42 +309,25 @@ export function EventTypesPage() {
     }
   };
 
-  const closeForm = () => {
-    setShowForm(false);
-    setEditing(null);
-    setCloneOf(null);
-  };
+  const closeForm = () => { setShowForm(false); setEditing(null); setCloneOf(null); };
 
   const startClone = (eventType: EventType) => {
     setEditing(null);
     setCloneOf({
       ...eventType,
       name: `${eventType.name} (copy)`,
-      externalName: eventType.externalName && eventType.externalName !== eventType.name
-        ? eventType.externalName
-        : '',
+      externalName: eventType.externalName && eventType.externalName !== eventType.name ? eventType.externalName : '',
     });
     setShowForm(true);
   };
 
   const handleSubmit = async (values: {
-    name: string;
-    externalName: string;
-    description: string;
-    guidance: string;
-    timezone: string;
-    bookOverCommitmentTypeIds: string[];
-    colleagueEmails: string[];
-    meetingLocation: MeetingLocation;
-    organizerMode: 'single' | 'multiple';
-    organizers: Organizer[];
-    ccEmails: string[];
+    name: string; externalName: string; description: string; guidance: string; timezone: string;
+    bookOverCommitmentTypeIds: string[]; colleagueEmails: string[]; meetingLocation: MeetingLocation;
+    organizerMode: 'single' | 'multiple'; organizers: Organizer[]; ccEmails: string[];
   }) => {
-    if (editing) {
-      await api.updateEventType(editing.id, values);
-    } else {
-      await api.createEventType(values);
-    }
+    if (editing) await api.updateEventType(editing.id, values);
+    else await api.createEventType(values);
     closeForm();
     await load();
   };
@@ -171,19 +349,39 @@ export function EventTypesPage() {
     await load();
   };
 
+  const openEdit = (eventType: EventType) => { setCloneOf(null); setEditing(eventType); setShowForm(true); };
+
   return (
     <div>
       <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Event types</h1>
           <p className="text-sm text-gray-500 mt-1">
-            Describe your availability in plain English; share the link; people book real
-            time on your calendar.
+            Describe your availability in plain English; share the link; people book real time on your calendar.
           </p>
         </div>
-        <Button onClick={() => { setEditing(null); setCloneOf(null); setShowForm(true); }} disabled={!calendar?.connected}>
-          + New event type
-        </Button>
+        <div className="flex items-center gap-2">
+          {/* View toggle */}
+          <div className="flex rounded-lg border border-gray-200 overflow-hidden">
+            <button
+              onClick={() => switchView('compact')}
+              className={`px-2.5 py-1.5 ${view === 'compact' ? 'bg-gray-900 text-white' : 'bg-white text-gray-500 hover:bg-gray-50'}`}
+              title="Compact grid"
+            >
+              <IconGrid />
+            </button>
+            <button
+              onClick={() => switchView('expanded')}
+              className={`px-2.5 py-1.5 border-l border-gray-200 ${view === 'expanded' ? 'bg-gray-900 text-white' : 'bg-white text-gray-500 hover:bg-gray-50'}`}
+              title="Expanded list"
+            >
+              <IconList />
+            </button>
+          </div>
+          <Button onClick={() => { setEditing(null); setCloneOf(null); setShowForm(true); }} disabled={!calendar?.connected}>
+            + New event type
+          </Button>
+        </div>
       </div>
 
       {notice && <div className="rounded-lg bg-green-50 text-green-800 px-4 py-3 text-sm mb-4">{notice}</div>}
@@ -202,9 +400,7 @@ export function EventTypesPage() {
         {calendar?.connected ? (
           <Button variant="secondary" onClick={disconnect}>Disconnect</Button>
         ) : (
-          <Button onClick={() => { window.location.href = `${API_URL}/api/calendar/connect`; }}>
-            Connect calendar
-          </Button>
+          <Button onClick={() => { window.location.href = `${API_URL}/api/calendar/connect`; }}>Connect calendar</Button>
         )}
       </div>
 
@@ -215,15 +411,49 @@ export function EventTypesPage() {
           <div className="text-4xl mb-3">🗓</div>
           <h2 className="font-medium text-gray-900">No event types yet</h2>
           <p className="text-sm text-gray-500 mt-1">
-            {calendar?.connected
-              ? 'Create one to get a shareable booking link.'
-              : 'Connect your Google Calendar first.'}
+            {calendar?.connected ? 'Create one to get a shareable booking link.' : 'Connect your Google Calendar first.'}
           </p>
         </div>
+      ) : view === 'compact' ? (
+        /* ── Compact 3-column draggable grid ── */
+        <div className="grid grid-cols-3 gap-3">
+          {sortedEventTypes.map(et => (
+            <CompactCard
+              key={et.id}
+              eventType={et}
+              commitmentTypes={commitmentTypes}
+              isDragging={dragId === et.id}
+              isDragOver={dragOverId === et.id}
+              onDragStart={() => setDragId(et.id)}
+              onDragOver={e => { e.preventDefault(); if (dragOverId !== et.id) setDragOverId(et.id); }}
+              onDrop={() => { if (dragId) reorderById(dragId, et.id); setDragId(null); setDragOverId(null); }}
+              onDragEnd={() => { setDragId(null); setDragOverId(null); }}
+              onEdit={() => openEdit(et)}
+              onClone={() => startClone(et)}
+              onToggleActive={() => toggleActive(et)}
+              onDelete={() => remove(et)}
+              onCopyLink={() => copyLink(et)}
+              onPreview={() => navigate(`/preview/${et.id}`)}
+            />
+          ))}
+        </div>
       ) : (
+        /* ── Expanded list (original layout) ── */
         <div className="space-y-4">
-          {eventTypes.map(eventType => (
-            <div key={eventType.id} className="bg-white rounded-xl border border-gray-200 p-5">
+          {sortedEventTypes.map(eventType => (
+            <div
+              key={eventType.id}
+              draggable
+              onDragStart={() => setDragId(eventType.id)}
+              onDragOver={e => { e.preventDefault(); setDragOverId(eventType.id); }}
+              onDrop={() => { if (dragId) reorderById(dragId, eventType.id); setDragId(null); setDragOverId(null); }}
+              onDragEnd={() => { setDragId(null); setDragOverId(null); }}
+              className={[
+                'bg-white rounded-xl border p-5 cursor-grab',
+                dragId === eventType.id ? 'opacity-30' : '',
+                dragOverId === eventType.id ? 'border-blue-400 ring-2 ring-blue-200' : 'border-gray-200',
+              ].join(' ')}
+            >
               <div className="flex items-start justify-between gap-4">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
@@ -233,24 +463,16 @@ export function EventTypesPage() {
                     )}
                   </div>
                   {eventType.externalName && eventType.externalName !== eventType.name && (
-                    <p className="text-xs text-gray-500 mt-0.5">
-                      Guests see: <span className="text-gray-700">{eventType.externalName}</span>
-                    </p>
+                    <p className="text-xs text-gray-500 mt-0.5">Guests see: <span className="text-gray-700">{eventType.externalName}</span></p>
                   )}
-                  {eventType.description && (
-                    <p className="text-sm text-gray-600 mt-1">{eventType.description}</p>
-                  )}
-                  <p className="text-sm text-gray-500 mt-2 italic">“{eventType.guidance}”</p>
+                  {eventType.description && <p className="text-sm text-gray-600 mt-1">{eventType.description}</p>}
+                  <p className="text-sm text-gray-500 mt-2 italic">"{eventType.guidance}"</p>
                   <p className="text-xs text-gray-500 mt-2">
                     <span className="font-medium text-gray-700">Agent read this as:</span>{' '}
                     {rulesSummary(eventType)}
-                    {eventType.rulesSource === 'text' && (
-                      <span className="text-amber-600"> · parsed without the model</span>
-                    )}
+                    {eventType.rulesSource === 'text' && <span className="text-amber-600"> · parsed without the model</span>}
                   </p>
-                  {eventType.rules.summary && (
-                    <p className="text-xs text-gray-500 mt-1">{eventType.rules.summary}</p>
-                  )}
+                  {eventType.rules.summary && <p className="text-xs text-gray-500 mt-1">{eventType.rules.summary}</p>}
                   {eventType.bookOverCommitmentTypeIds?.length > 0 && (
                     <p className="text-xs text-gray-500 mt-1 flex items-center gap-1.5 flex-wrap">
                       <span className="font-medium text-gray-700">OK to book over:</span>
@@ -258,11 +480,8 @@ export function EventTypesPage() {
                         const type = commitmentTypes.find(t => t.id === id);
                         if (!type) return null;
                         return (
-                          <span
-                            key={id}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border"
-                            style={{ backgroundColor: `${type.color}18`, borderColor: type.color }}
-                          >
+                          <span key={id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border"
+                            style={{ backgroundColor: `${type.color}18`, borderColor: type.color }}>
                             {type.name}
                           </span>
                         );
@@ -273,10 +492,7 @@ export function EventTypesPage() {
                     <p className="text-xs text-gray-500 mt-1 flex items-center gap-1.5 flex-wrap">
                       <span className="font-medium text-gray-700">Also has to be free:</span>
                       {eventType.colleagueEmails.map(email => (
-                        <span
-                          key={email}
-                          className="inline-flex items-center px-2 py-0.5 rounded-full border border-gray-300 bg-gray-50"
-                        >
+                        <span key={email} className="inline-flex items-center px-2 py-0.5 rounded-full border border-gray-300 bg-gray-50">
                           {colleagues.find(c => c.email === email)?.name || email}
                         </span>
                       ))}
@@ -284,28 +500,22 @@ export function EventTypesPage() {
                   )}
                   {(() => {
                     const sc = slotCounts[eventType.id];
-                    if (!sc?.loaded) return (
-                      <p className="text-xs text-gray-400 mt-1">Loading slot counts…</p>
-                    );
-                    if (sc.error) return null;
-                    if (sc.organizers.length === 0) return null;
+                    if (!sc?.loaded) return <p className="text-xs text-gray-400 mt-1">Loading slot counts…</p>;
+                    if (sc.error || !sc.organizers.length) return null;
                     const isMulti = eventType.organizerMode === 'multiple' && sc.organizers.length > 1;
                     return (
                       <div className="mt-1 space-y-0.5">
                         {isMulti ? sc.organizers.map(o => (
                           <p key={o.email} className="text-xs text-gray-500">
                             <span className="font-medium text-gray-700">{o.name || o.email}:</span>{' '}
-                            {o.error
-                              ? <span className="text-amber-600">{o.error}</span>
-                              : <>{o.slots7} open next 7d &middot; {o.slots14} next 14d</>
-                            }
+                            {o.error ? <span className="text-amber-600">{o.error}</span>
+                              : <>{o.slots7} open next 7d &middot; {o.slots14} next 14d</>}
                           </p>
                         )) : (
                           <p className="text-xs text-gray-500">
                             {sc.organizers[0]?.error
                               ? <span className="text-amber-600">{sc.organizers[0].error}</span>
-                              : <>{sc.organizers[0]?.slots7 ?? 0} open slots next 7 days &middot; {sc.organizers[0]?.slots14 ?? 0} next 14 days</>
-                            }
+                              : <>{sc.organizers[0]?.slots7 ?? 0} open slots next 7 days &middot; {sc.organizers[0]?.slots14 ?? 0} next 14 days</>}
                           </p>
                         )}
                       </div>
@@ -313,18 +523,13 @@ export function EventTypesPage() {
                   })()}
                 </div>
                 <div className="flex flex-col items-end gap-2 shrink-0">
-                  <Button variant="ghost" onClick={() => navigate(`/preview/${eventType.id}`)}>
-                    Preview slots
-                  </Button>
-                  <Button variant="ghost" onClick={() => { setCloneOf(null); setEditing(eventType); setShowForm(true); }}>Edit</Button>
+                  <Button variant="ghost" onClick={() => navigate(`/preview/${eventType.id}`)}>Preview slots</Button>
+                  <Button variant="ghost" onClick={() => openEdit(eventType)}>Edit</Button>
                   <Button variant="ghost" onClick={() => startClone(eventType)}>Clone</Button>
-                  <Button variant="ghost" onClick={() => toggleActive(eventType)}>
-                    {eventType.active ? 'Pause' : 'Resume'}
-                  </Button>
+                  <Button variant="ghost" onClick={() => toggleActive(eventType)}>{eventType.active ? 'Pause' : 'Resume'}</Button>
                   <Button variant="ghost" onClick={() => remove(eventType)}>Delete</Button>
                 </div>
               </div>
-
               <div className="mt-4 flex items-center gap-2 border-t border-gray-100 pt-4">
                 <code className={`flex-1 truncate ${linkFont} text-xs bg-gray-50 rounded-lg px-3 py-2 text-gray-700`}>
                   {bookingUrl(eventType)}
@@ -332,17 +537,9 @@ export function EventTypesPage() {
                 <Button variant="secondary" onClick={() => copyLink(eventType)}>
                   {copied === eventType.id ? 'Copied' : 'Copy link'}
                 </Button>
-                <Button variant="secondary" onClick={() => navigate(`/quick-preview/${eventType.id}`)}>
-                  Quick preview
-                </Button>
-                <a
-                  href={`/book/${eventType.slug}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-sm text-blue-600 hover:text-blue-800 px-2"
-                >
-                  Open
-                </a>
+                <Button variant="secondary" onClick={() => navigate(`/quick-preview/${eventType.id}`)}>Quick preview</Button>
+                <a href={`/book/${eventType.slug}`} target="_blank" rel="noreferrer"
+                  className="text-sm text-blue-600 hover:text-blue-800 px-2">Open</a>
               </div>
               <OneOffLinks eventTypeId={eventType.id} />
             </div>
@@ -353,7 +550,7 @@ export function EventTypesPage() {
       <Modal
         isOpen={showForm}
         onClose={closeForm}
-        title={editing ? 'Edit event type' : cloneOf ? `Clone “${cloneOf.name.replace(/ \(copy\)$/, '')}”` : 'New event type'}
+        title={editing ? 'Edit event type' : cloneOf ? `Clone "${cloneOf.name.replace(/ \(copy\)$/, '')}"` : 'New event type'}
       >
         <EventTypeForm
           key={editing?.id || (cloneOf ? `clone-${cloneOf.id}` : 'new')}
@@ -366,7 +563,6 @@ export function EventTypesPage() {
           onCancel={closeForm}
         />
       </Modal>
-
     </div>
   );
 }
