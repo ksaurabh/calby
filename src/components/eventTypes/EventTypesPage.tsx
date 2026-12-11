@@ -609,34 +609,33 @@ export function EventTypesPage() {
         </div>
       ) : view === 'compact' ? (
         /* ── Compact grid + optional detail panel ── */
-        <div className={`flex gap-4 items-start ${selected ? '' : ''}`}>
-          <div className="flex-1 min-w-0">
-            <div className={`grid gap-3 ${selected ? 'grid-cols-2' : 'grid-cols-3'}`}>
-              {sortedEventTypes.map(et => (
-                <CompactCard
-                  key={et.id}
-                  eventType={et}
-                  commitmentTypes={commitmentTypes}
-                  isDragging={dragId === et.id}
-                  isDragOver={dragOverId === et.id}
-                  isSelected={selectedId === et.id}
-                  onDragStart={() => setDragId(et.id)}
-                  onDragOver={e => { e.preventDefault(); if (dragOverId !== et.id) setDragOverId(et.id); }}
-                  onDrop={() => { if (dragId) reorderById(dragId, et.id); setDragId(null); setDragOverId(null); }}
-                  onDragEnd={() => { setDragId(null); setDragOverId(null); }}
-                  onClick={() => setSelectedId(id => id === et.id ? null : et.id)}
-                  onEdit={() => openEdit(et)}
-                  onClone={() => startClone(et)}
-                  onToggleActive={() => toggleActive(et)}
-                  onDelete={() => remove(et)}
-                  onCopyLink={() => copyLink(et)}
-                  onPreview={() => navigate(`/preview/${et.id}`)}
-                />
-              ))}
-            </div>
+        <div className="grid grid-cols-3 gap-3 items-start">
+          {/* Cards always in the first column when panel is open */}
+          <div className={selected ? 'col-span-1 space-y-3' : 'col-span-3 grid grid-cols-3 gap-3'}>
+            {sortedEventTypes.map(et => (
+              <CompactCard
+                key={et.id}
+                eventType={et}
+                commitmentTypes={commitmentTypes}
+                isDragging={dragId === et.id}
+                isDragOver={dragOverId === et.id}
+                isSelected={selectedId === et.id}
+                onDragStart={() => setDragId(et.id)}
+                onDragOver={e => { e.preventDefault(); if (dragOverId !== et.id) setDragOverId(et.id); }}
+                onDrop={() => { if (dragId) reorderById(dragId, et.id); setDragId(null); setDragOverId(null); }}
+                onDragEnd={() => { setDragId(null); setDragOverId(null); }}
+                onClick={() => setSelectedId(id => id === et.id ? null : et.id)}
+                onEdit={() => openEdit(et)}
+                onClone={() => startClone(et)}
+                onToggleActive={() => toggleActive(et)}
+                onDelete={() => remove(et)}
+                onCopyLink={() => copyLink(et)}
+                onPreview={() => navigate(`/preview/${et.id}`)}
+              />
+            ))}
           </div>
           {selected && (
-            <div className="w-80 shrink-0 sticky top-4">
+            <div className="col-span-2 sticky top-4">
               <DetailPanel
                 eventType={selected}
                 commitmentTypes={commitmentTypes}
