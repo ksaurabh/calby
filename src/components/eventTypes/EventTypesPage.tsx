@@ -531,10 +531,17 @@ export function EventTypesPage() {
     bookOverCommitmentTypeIds: string[]; colleagueEmails: string[]; meetingLocation: MeetingLocation;
     organizerMode: 'single' | 'multiple'; organizers: Organizer[]; ccEmails: string[];
   }) => {
-    if (editing) await api.updateEventType(editing.id, values);
-    else await api.createEventType(values);
-    closeForm();
-    await load();
+    if (editing) {
+      const editedId = editing.id;
+      await api.updateEventType(editedId, values);
+      closeForm();
+      await load();
+      if (view === 'compact') setSelectedId(editedId);
+    } else {
+      await api.createEventType(values);
+      closeForm();
+      await load();
+    }
   };
 
   const handleCloneSubmit = async (values: Parameters<typeof handleSubmit>[0]) => {
@@ -561,7 +568,13 @@ export function EventTypesPage() {
     await load();
   };
 
-  const openEdit = (eventType: EventType) => { setCloneOf(null); setEditing(eventType); setShowForm(true); };
+  const openEdit = (eventType: EventType) => {
+    setCloneOf(null);
+    setCloningOf(null);
+    setEditing(eventType);
+    if (view === 'compact') setSelectedId(null);
+    else setShowForm(true);
+  };
 
   return (
     <div>
@@ -630,7 +643,7 @@ export function EventTypesPage() {
         /* ── Compact grid + optional detail panel ── */
         <div className="grid grid-cols-3 gap-3 items-start">
           {/* Cards always in the first column when panel is open */}
-          <div className={(selected || cloningOf) ? 'col-span-1 space-y-3' : 'col-span-3 grid grid-cols-3 gap-3'}>
+          <div className={(editing || cloningOf || selected) ? 'col-span-1 space-y-3' : 'col-span-3 grid grid-cols-3 gap-3'}>
             {sortedEventTypes.map(et => (
               <CompactCard
                 key={et.id}
@@ -653,9 +666,31 @@ export function EventTypesPage() {
               />
             ))}
           </div>
-          {(selected || cloningOf) && (
+          {(editing || cloningOf || selected) && (
             <div className="col-span-2 sticky top-4">
-              {cloningOf ? (
+              {editing ? (
+                <div className="bg-white rounded-xl border border-gray-200 flex flex-col overflow-hidden" style={{ maxHeight: 'calc(100vh - 220px)' }}>
+                  <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 shrink-0">
+                    <h2 className="font-semibold text-sm text-gray-900">Edit &ldquo;{editing.name}&rdquo;</h2>
+                    <button
+                      className="w-6 h-6 flex items-center justify-center rounded text-gray-400 hover:bg-gray-100 hover:text-gray-600 text-lg leading-none"
+                      onClick={() => { setEditing(null); setSelectedId(editing.id); }}
+                    >&times;</button>
+                  </div>
+                  <div className="overflow-y-auto flex-1 p-4">
+                    <EventTypeForm
+                      key={`edit-${editing.id}`}
+                      eventType={editing}
+                      asNew={false}
+                      commitmentTypes={commitmentTypes}
+                      colleagues={colleagues}
+                      zoomConnected={zoomConnected}
+                      onSubmit={handleSubmit}
+                      onCancel={() => { setEditing(null); setSelectedId(editing.id); }}
+                    />
+                  </div>
+                </div>
+              ) : cloningOf ? (
                 <div className="bg-white rounded-xl border border-gray-200 flex flex-col overflow-hidden" style={{ maxHeight: 'calc(100vh - 220px)' }}>
                   <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 shrink-0">
                     <h2 className="font-semibold text-sm text-gray-900">
