@@ -429,6 +429,16 @@ export function EventTypesPage() {
   });
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
+  // Folders (compact view only, localStorage-persisted)
+  const [folders, setFolders] = useState<{ id: string; name: string }[]>(() => {
+    try { return JSON.parse(localStorage.getItem('et-folders') || '[]'); } catch { return []; }
+  });
+  const [assignments, setAssignments] = useState<Record<string, string>>(() => {
+    try { return JSON.parse(localStorage.getItem('et-assignments') || '{}'); } catch { return {}; }
+  });
+  const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
+  const [renamingFolderValue, setRenamingFolderValue] = useState('');
+  const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
 
   const sortedEventTypes = useMemo(() => {
     if (!order.length) return eventTypes;
@@ -437,6 +447,19 @@ export function EventTypesPage() {
   }, [eventTypes, order]);
 
   const selected = useMemo(() => sortedEventTypes.find(e => e.id === selectedId) ?? null, [sortedEventTypes, selectedId]);
+
+  const grouped = useMemo(() => {
+    if (!folders.length) return null;
+    const byFolder: Record<string, EventType[]> = {};
+    for (const f of folders) byFolder[f.id] = [];
+    const unassigned: EventType[] = [];
+    for (const et of sortedEventTypes) {
+      const fid = assignments[et.id];
+      if (fid && byFolder[fid]) byFolder[fid].push(et);
+      else unassigned.push(et);
+    }
+    return { byFolder, unassigned };
+  }, [sortedEventTypes, assignments, folders]);
 
   const reorderById = (fromId: string, toId: string) => {
     if (fromId === toId) return;
@@ -448,6 +471,37 @@ export function EventTypesPage() {
     ids.splice(ti, 0, fromId);
     setOrder(ids);
     localStorage.setItem('et-order', JSON.stringify(ids));
+  };
+
+  const saveFolders = (f: typeof folders) => { setFolders(f); localStorage.setItem('et-folders', JSON.stringify(f)); };
+  const saveAssignments = (a: typeof assignments) => { setAssignments(a); localStorage.setItem('et-assignments', JSON.stringify(a)); };
+
+  const createFolder = () => {
+    const id = crypto.randomUUID();
+    saveFolders([...folders, { id, name: 'New folder' }]);
+    setRenamingFolderId(id);
+    setRenamingFolderValue('New folder');
+  };
+
+  const renameFolder = (id: string, name: string) => {
+    saveFolders(folders.map(f => f.id === id ? { ...f, name } : f));
+    setRenamingFolderId(null);
+  };
+
+  const deleteFolder = (id: string) => {
+    const count = Object.values(assignments).filter(fid => fid === id).length;
+    if (count > 0 && !window.confirm(`Delete folder? ${count} event type${count === 1 ? '' : 's'} will be moved to Uncategorized.`)) return;
+    const next = { ...assignments };
+    for (const eid of Object.keys(next)) { if (next[eid] === id) delete next[eid]; }
+    saveAssignments(next);
+    saveFolders(folders.filter(f => f.id !== id));
+  };
+
+  const assignToFolder = (eventTypeId: string, folderId: string | null) => {
+    const next = { ...assignments };
+    if (folderId) next[eventTypeId] = folderId;
+    else delete next[eventTypeId];
+    saveAssignments(next);
   };
 
   const switchView = (v: 'compact' | 'expanded') => {
@@ -576,6 +630,34 @@ export function EventTypesPage() {
     else setShowForm(true);
   };
 
+  const renderCard = (et: EventType, targetFolderId: string | null) => (
+    <CompactCard
+      key={et.id}
+      eventType={et}
+      commitmentTypes={commitmentTypes}
+      isDragging={dragId === et.id}
+      isDragOver={dragOverId === et.id}
+      isSelected={selectedId === et.id}
+      onDragStart={() => setDragId(et.id)}
+      onDragOver={e => { e.preventDefault(); if (dragOverId !== et.id) setDragOverId(et.id); }}
+      onDrop={() => {
+        if (dragId) {
+          if ((assignments[dragId] ?? null) !== targetFolderId) assignToFolder(dragId, targetFolderId);
+          reorderById(dragId, et.id);
+        }
+        setDragId(null); setDragOverId(null); setDragOverFolderId(null);
+      }}
+      onDragEnd={() => { setDragId(null); setDragOverId(null); setDragOverFolderId(null); }}
+      onClick={() => setSelectedId(id => id === et.id ? null : et.id)}
+      onEdit={() => openEdit(et)}
+      onClone={() => startClone(et)}
+      onToggleActive={() => toggleActive(et)}
+      onDelete={() => remove(et)}
+      onCopyLink={() => copyLink(et)}
+      onPreview={() => navigate(`/preview/${et.id}`)}
+    />
+  );
+
   return (
     <div>
       <div className="flex items-center justify-between mb-6">
@@ -603,6 +685,9 @@ export function EventTypesPage() {
               <IconList />
             </button>
           </div>
+          {view === 'compact' && (
+            <Button variant="ghost" onClick={createFolder}>+ New folder</Button>
+          )}
           <Button onClick={() => { setEditing(null); setCloneOf(null); setShowForm(true); }} disabled={!calendar?.connected}>
             + New event type
           </Button>
@@ -642,29 +727,116 @@ export function EventTypesPage() {
       ) : view === 'compact' ? (
         /* ── Compact grid + optional detail panel ── */
         <div className="grid grid-cols-3 gap-3 items-start">
-          {/* Cards always in the first column when panel is open */}
-          <div className={(editing || cloningOf || selected) ? 'col-span-1 space-y-3' : 'col-span-3 grid grid-cols-3 gap-3'}>
-            {sortedEventTypes.map(et => (
-              <CompactCard
-                key={et.id}
-                eventType={et}
-                commitmentTypes={commitmentTypes}
-                isDragging={dragId === et.id}
-                isDragOver={dragOverId === et.id}
-                isSelected={selectedId === et.id}
-                onDragStart={() => setDragId(et.id)}
-                onDragOver={e => { e.preventDefault(); if (dragOverId !== et.id) setDragOverId(et.id); }}
-                onDrop={() => { if (dragId) reorderById(dragId, et.id); setDragId(null); setDragOverId(null); }}
-                onDragEnd={() => { setDragId(null); setDragOverId(null); }}
-                onClick={() => setSelectedId(id => id === et.id ? null : et.id)}
-                onEdit={() => openEdit(et)}
-                onClone={() => startClone(et)}
-                onToggleActive={() => toggleActive(et)}
-                onDelete={() => remove(et)}
-                onCopyLink={() => copyLink(et)}
-                onPreview={() => navigate(`/preview/${et.id}`)}
-              />
-            ))}
+          {/* Cards column — col-1 when panel open */}
+          <div className={(editing || cloningOf || selected) ? 'col-span-1' : 'col-span-3'}>
+            {folders.length > 0 ? (
+              <div className="space-y-5">
+                {folders.map(folder => {
+                  const folderCards = grouped!.byFolder[folder.id] || [];
+                  const isOver = dragOverFolderId === folder.id;
+                  return (
+                    <div key={folder.id} className="group/folder">
+                      {/* Folder header — also a drop zone */}
+                      <div
+                        className={`flex items-center gap-1.5 mb-2 px-2 py-1 -mx-2 rounded-lg transition-colors ${isOver ? 'bg-blue-50 ring-1 ring-blue-200' : ''}`}
+                        onDragOver={e => { e.preventDefault(); setDragOverFolderId(folder.id); }}
+                        onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOverFolderId(null); }}
+                        onDrop={() => {
+                          if (dragId && (assignments[dragId] ?? null) !== folder.id) assignToFolder(dragId, folder.id);
+                          setDragId(null); setDragOverId(null); setDragOverFolderId(null);
+                        }}
+                      >
+                        <svg width="14" height="12" viewBox="0 0 16 14" fill="currentColor" className="shrink-0 text-amber-400">
+                          <path d="M0 3a2 2 0 012-2h4l2 2h6a2 2 0 012 2v7a2 2 0 01-2 2H2a2 2 0 01-2-2V3z"/>
+                        </svg>
+                        {renamingFolderId === folder.id ? (
+                          <input
+                            className="flex-1 min-w-0 text-sm font-semibold text-gray-800 bg-transparent border-b border-blue-400 outline-none"
+                            value={renamingFolderValue}
+                            onChange={e => setRenamingFolderValue(e.target.value)}
+                            onBlur={() => renameFolder(folder.id, renamingFolderValue.trim() || folder.name)}
+                            onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                            autoFocus
+                            onClick={e => e.stopPropagation()}
+                          />
+                        ) : (
+                          <span className="flex-1 min-w-0 text-sm font-semibold text-gray-800 truncate select-none">
+                            {folder.name}
+                          </span>
+                        )}
+                        <span className="text-xs text-gray-400 shrink-0">({folderCards.length})</span>
+                        <div className="flex items-center gap-0.5 opacity-0 group-hover/folder:opacity-100 transition-opacity">
+                          <button
+                            className="p-1 rounded text-gray-400 hover:text-gray-600 hover:bg-gray-100"
+                            title="Rename"
+                            onClick={() => { setRenamingFolderId(folder.id); setRenamingFolderValue(folder.name); }}
+                          >
+                            <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor">
+                              <path d="M9.293.707a1 1 0 011.414 1.414L3.5 9.328l-2.5.672.672-2.5L9.293.707z"/>
+                            </svg>
+                          </button>
+                          <button
+                            className="p-1 rounded text-gray-400 hover:text-red-500 hover:bg-red-50"
+                            title="Delete folder"
+                            onClick={() => deleteFolder(folder.id)}
+                          >
+                            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+                              <path d="M1.5 3h9M4.5 3V1.5h3V3M3 3l.75 7.5h4.5L9 3"/>
+                            </svg>
+                          </button>
+                        </div>
+                      </div>
+                      {/* Cards or empty drop zone */}
+                      {folderCards.length === 0 ? (
+                        <div
+                          className={`border-2 border-dashed rounded-xl p-4 text-center text-xs transition-colors ${isOver ? 'border-blue-300 bg-blue-50 text-blue-500' : 'border-gray-200 text-gray-400'}`}
+                          onDragOver={e => { e.preventDefault(); setDragOverFolderId(folder.id); }}
+                          onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOverFolderId(null); }}
+                          onDrop={() => {
+                            if (dragId) assignToFolder(dragId, folder.id);
+                            setDragId(null); setDragOverId(null); setDragOverFolderId(null);
+                          }}
+                        >
+                          Drop event types here
+                        </div>
+                      ) : (
+                        <div className={(editing || cloningOf || selected) ? 'space-y-2' : 'grid grid-cols-3 gap-2'}>
+                          {folderCards.map(et => renderCard(et, folder.id))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+                {/* Uncategorized */}
+                {grouped!.unassigned.length > 0 && (
+                  <div>
+                    <div
+                      className={`flex items-center gap-1.5 mb-2 px-2 py-1 -mx-2 rounded-lg transition-colors ${dragOverFolderId === '__unassigned' ? 'bg-gray-50 ring-1 ring-gray-200' : ''}`}
+                      onDragOver={e => { e.preventDefault(); setDragOverFolderId('__unassigned'); }}
+                      onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOverFolderId(null); }}
+                      onDrop={() => {
+                        if (dragId && (assignments[dragId] ?? null) !== null) assignToFolder(dragId, null);
+                        setDragId(null); setDragOverId(null); setDragOverFolderId(null);
+                      }}
+                    >
+                      <svg width="14" height="12" viewBox="0 0 16 14" fill="currentColor" className="shrink-0 text-gray-300">
+                        <path d="M0 3a2 2 0 012-2h4l2 2h6a2 2 0 012 2v7a2 2 0 01-2 2H2a2 2 0 01-2-2V3z"/>
+                      </svg>
+                      <span className="flex-1 text-sm font-semibold text-gray-500 select-none">Uncategorized</span>
+                      <span className="text-xs text-gray-400">({grouped!.unassigned.length})</span>
+                    </div>
+                    <div className={(editing || cloningOf || selected) ? 'space-y-2' : 'grid grid-cols-3 gap-2'}>
+                      {grouped!.unassigned.map(et => renderCard(et, null))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* No folders — flat grid */
+              <div className={(editing || cloningOf || selected) ? 'space-y-3' : 'grid grid-cols-3 gap-3'}>
+                {sortedEventTypes.map(et => renderCard(et, null))}
+              </div>
+            )}
           </div>
           {(editing || cloningOf || selected) && (
             <div className="col-span-2 sticky top-4">
