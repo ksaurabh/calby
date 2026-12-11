@@ -420,6 +420,8 @@ export function EventTypesPage() {
 
   // Selected card for detail panel
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Inline clone form (shown in right panel instead of modal)
+  const [cloningOf, setCloningOf] = useState<EventType | null>(null);
 
   // Drag-to-reorder
   const [order, setOrder] = useState<string[]>(() => {
@@ -505,13 +507,23 @@ export function EventTypesPage() {
   const closeForm = () => { setShowForm(false); setEditing(null); setCloneOf(null); };
 
   const startClone = (eventType: EventType) => {
-    setEditing(null);
-    setCloneOf({
-      ...eventType,
-      name: `${eventType.name} (copy)`,
-      externalName: eventType.externalName && eventType.externalName !== eventType.name ? eventType.externalName : '',
-    });
-    setShowForm(true);
+    // In compact view: show inline in the right panel; in expanded: use modal
+    if (view === 'compact') {
+      setSelectedId(null);
+      setCloningOf({
+        ...eventType,
+        name: `${eventType.name} (copy)`,
+        externalName: eventType.externalName && eventType.externalName !== eventType.name ? eventType.externalName : '',
+      });
+    } else {
+      setEditing(null);
+      setCloneOf({
+        ...eventType,
+        name: `${eventType.name} (copy)`,
+        externalName: eventType.externalName && eventType.externalName !== eventType.name ? eventType.externalName : '',
+      });
+      setShowForm(true);
+    }
   };
 
   const handleSubmit = async (values: {
@@ -523,6 +535,13 @@ export function EventTypesPage() {
     else await api.createEventType(values);
     closeForm();
     await load();
+  };
+
+  const handleCloneSubmit = async (values: Parameters<typeof handleSubmit>[0]) => {
+    const newEt = await api.createEventType(values);
+    setCloningOf(null);
+    await load();
+    setSelectedId(newEt.id);
   };
 
   const toggleActive = async (eventType: EventType) => {
@@ -611,7 +630,7 @@ export function EventTypesPage() {
         /* ── Compact grid + optional detail panel ── */
         <div className="grid grid-cols-3 gap-3 items-start">
           {/* Cards always in the first column when panel is open */}
-          <div className={selected ? 'col-span-1 space-y-3' : 'col-span-3 grid grid-cols-3 gap-3'}>
+          <div className={(selected || cloningOf) ? 'col-span-1 space-y-3' : 'col-span-3 grid grid-cols-3 gap-3'}>
             {sortedEventTypes.map(et => (
               <CompactCard
                 key={et.id}
@@ -634,24 +653,50 @@ export function EventTypesPage() {
               />
             ))}
           </div>
-          {selected && (
+          {(selected || cloningOf) && (
             <div className="col-span-2 sticky top-4">
-              <DetailPanel
-                eventType={selected}
-                commitmentTypes={commitmentTypes}
-                colleagues={colleagues}
-                linkFont={linkFont}
-                slotCounts={slotCounts}
-                copied={copied}
-                onClose={() => setSelectedId(null)}
-                onEdit={() => openEdit(selected)}
-                onClone={() => startClone(selected)}
-                onToggleActive={() => toggleActive(selected)}
-                onDelete={() => remove(selected)}
-                onCopyLink={() => copyLink(selected)}
-                onPreview={() => navigate(`/preview/${selected.id}`)}
-                onQuickPreview={() => navigate(`/quick-preview/${selected.id}`)}
-              />
+              {cloningOf ? (
+                <div className="bg-white rounded-xl border border-gray-200 flex flex-col overflow-hidden" style={{ maxHeight: 'calc(100vh - 220px)' }}>
+                  <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 shrink-0">
+                    <h2 className="font-semibold text-sm text-gray-900">
+                      Clone &ldquo;{cloningOf.name.replace(/ \(copy\)$/, '')}&rdquo;
+                    </h2>
+                    <button
+                      className="w-6 h-6 flex items-center justify-center rounded text-gray-400 hover:bg-gray-100 hover:text-gray-600 text-lg leading-none"
+                      onClick={() => setCloningOf(null)}
+                    >&times;</button>
+                  </div>
+                  <div className="overflow-y-auto flex-1 p-4">
+                    <EventTypeForm
+                      key={`clone-${cloningOf.id}`}
+                      eventType={cloningOf}
+                      asNew
+                      commitmentTypes={commitmentTypes}
+                      colleagues={colleagues}
+                      zoomConnected={zoomConnected}
+                      onSubmit={handleCloneSubmit}
+                      onCancel={() => setCloningOf(null)}
+                    />
+                  </div>
+                </div>
+              ) : selected ? (
+                <DetailPanel
+                  eventType={selected}
+                  commitmentTypes={commitmentTypes}
+                  colleagues={colleagues}
+                  linkFont={linkFont}
+                  slotCounts={slotCounts}
+                  copied={copied}
+                  onClose={() => setSelectedId(null)}
+                  onEdit={() => openEdit(selected)}
+                  onClone={() => startClone(selected)}
+                  onToggleActive={() => toggleActive(selected)}
+                  onDelete={() => remove(selected)}
+                  onCopyLink={() => copyLink(selected)}
+                  onPreview={() => navigate(`/preview/${selected.id}`)}
+                  onQuickPreview={() => navigate(`/quick-preview/${selected.id}`)}
+                />
+              ) : null}
             </div>
           )}
         </div>
