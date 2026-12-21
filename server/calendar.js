@@ -195,6 +195,8 @@ export async function fetchEvents(token, timeMin, timeMax, { maxResults = 250, c
       summary: e.summary || '(no title)',
       // All-day events carry `date` instead of `dateTime`.
       allDay: !e.start?.dateTime,
+      // Google's own kind: 'default', 'outOfOffice', 'focusTime', 'workingLocation'…
+      kind: e.eventType || 'default',
       start: e.start?.dateTime || e.start?.date || null,
       end: e.end?.dateTime || e.end?.date || null,
       location: e.location || '',

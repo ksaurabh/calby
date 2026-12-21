@@ -290,6 +290,25 @@ function subtractIntervals(base, cut) {
 
 
 
+// Out-of-office entries: Google's own "Out of office" event kind, or any entry
+// whose title says so ("OOO", "PTO", "Vacation"…). These are usually all-day
+// entries, which Google reports as free, so they are checked explicitly.
+const OOO_TITLE = /\b(ooo|out[\s-]+of[\s-]+(the[\s-]+)?office|pto|vacation|on[\s-]+leave|annual[\s-]+leave|time[\s-]+off)\b/i;
+export function isOutOfOffice(event) {
+  return event.kind === 'outOfOffice' || OOO_TITLE.test(event.summary || '');
+}
+
+// The instants an entry covers. All-day entries carry plain dates (end
+// exclusive), read as midnight-to-midnight in the owner's timezone.
+function eventInterval(event, timeZone) {
+  if (!event.allDay) return { start: new Date(event.start), end: new Date(event.end) };
+  const at = (iso) => {
+    const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
+    return zonedTimeToUtc(y, m, d, 0, timeZone);
+  };
+  return { start: at(event.start), end: at(event.end) };
+}
+
 // Bookable slots grouped by local date.
 //
 // Every candidate on the grid is put through diagnoseSlot, and a slot is offered
@@ -477,8 +496,22 @@ export function diagnoseSlot({
   // would have been overridable.
   const guardStart = new Date(startDate.getTime() - rules.bufferMinutes * 60_000);
   const guardEnd = new Date(endDate.getTime() + rules.bufferMinutes * 60_000);
+  // Out of office always blocks — booking over it is never allowed.
+  const away = events.filter(e => {
+    if (!isOutOfOffice(e)) return false;
+    const { start: s, end: en } = eventInterval(e, tz);
+    return overlaps(startDate, endDate, s, en);
+  });
+  for (const event of away) {
+    reasons.push({
+      code: 'out-of-office',
+      detail: `You are out of office then ("${event.summary}").`,
+      event: { summary: event.summary, start: event.start, end: event.end, commitmentType: null },
+    });
+  }
+
   const conflicts = events.filter(e =>
-    !e.allDay && overlaps(guardStart, guardEnd, new Date(e.start), new Date(e.end))
+    !e.allDay && !isOutOfOffice(e) && overlaps(guardStart, guardEnd, new Date(e.start), new Date(e.end))
   );
   for (const event of conflicts) {
     const typeId = assignments.get(event.id);
@@ -499,7 +532,7 @@ export function diagnoseSlot({
   // block you allow booking over doesn't leave a phantom "busy" behind, while a
   // genuinely opaque block still blocks.
   const overridableIntervals = events
-    .filter(e => !e.allDay && e.start && e.end && bookOver.includes(assignments.get(e.id)))
+    .filter(e => !e.allDay && !isOutOfOffice(e) && e.start && e.end && bookOver.includes(assignments.get(e.id)))
     .map(e => ({ start: new Date(e.start), end: new Date(e.end) }));
   const overlappingBusy = busy.filter(b => overlaps(guardStart, guardEnd, b.start, b.end));
   const unexplainedBusy = subtractIntervals(overlappingBusy, [
@@ -635,8 +668,18 @@ export async function reviewSlots({
   // Only the days that actually have candidates are worth describing.
   const dayKeys = new Set(days.flatMap(d => d.slots.map(s => localDate(s.start, tz))));
   const eventsByDate = new Map();
+  const allDayByDate = new Map();
   for (const event of events) {
-    if (event.allDay) continue;
+    if (event.allDay) {
+      // Every date the all-day entry spans (end date is exclusive).
+      for (let d = new Date(`${event.start.slice(0, 10)}T00:00:00Z`);
+        d < new Date(`${event.end.slice(0, 10)}T00:00:00Z`);
+        d = new Date(d.getTime() + 86400_000)) {
+        const key = d.toISOString().slice(0, 10);
+        if (dayKeys.has(key)) allDayByDate.set(key, [...(allDayByDate.get(key) || []), event]);
+      }
+      continue;
+    }
     const key = localDate(event.start, tz);
     if (!dayKeys.has(key)) continue;
     eventsByDate.set(key, [...(eventsByDate.get(key) || []), event]);
@@ -646,6 +689,10 @@ export async function reviewSlots({
   for (const key of [...dayKeys].sort()) {
     lines.push(`${key}:`);
     const dayEvents = eventsByDate.get(key) || [];
+    const allDay = allDayByDate.get(key) || [];
+    if (allDay.length) {
+      lines.push(`  all-day: ${allDay.map(e => `"${e.summary}" [${typeName(assignments.get(e.id))}]`).join('; ')}`);
+    }
     lines.push(dayEvents.length
       ? `  commitments: ${dayEvents
           .map(e => `${localTime(e.start, tz)}-${localTime(e.end, tz)} "${e.summary}" [${typeName(assignments.get(e.id))}]`)

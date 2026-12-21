@@ -144,5 +144,29 @@ const unreadable = generateSlots({
 });
 check('an unreadable colleague calendar offers nothing', unreadable.days.length === 0, unreadable.days.length);
 
+// Out of office: an all-day "OOO" entry (which Google reports as free) blocks
+// every slot that day, and booking over it is never allowed.
+{
+  const first = generateSlots({ rules, busy: [], now });
+  const day = first.days[0].date;
+  const next = new Date(`${day}T00:00:00Z`); next.setUTCDate(next.getUTCDate() + 1);
+  const ooo = { id: 'ooo1', summary: 'OOO', allDay: true, start: day, end: next.toISOString().slice(0, 10) };
+  const withOoo = generateSlots({ rules, busy: [], now, events: [ooo] });
+  check('all-day OOO day offers no slots', !withOoo.days.some(d => d.date === day), day);
+  check('all-day OOO leaves other days open', withOoo.days.length > 0, withOoo.days.length);
+  const bookOverIt = generateSlots({
+    rules, busy: [], now, events: [ooo], assignments: new Map([['ooo1', 't1']]), bookOver: ['t1'],
+  });
+  check('OOO blocks even if its type is book-over', !bookOverIt.days.some(d => d.date === day), day);
+  const googleKind = { id: 'g1', summary: 'Away', kind: 'outOfOffice', allDay: false,
+    start: first.days[0].slots[0].start, end: first.days[0].slots[0].end };
+  const g = generateSlots({ rules, busy: [], now, events: [googleKind] });
+  check("Google 'outOfOffice' entry blocks its slot",
+    !g.days.some(d => d.slots.some(s => s.start === googleKind.start)));
+  const plain = { id: 'b1', summary: "Mom's birthday", allDay: true, start: day, end: next.toISOString().slice(0, 10) };
+  check('ordinary all-day entry does not block',
+    generateSlots({ rules, busy: [], now, events: [plain] }).days.some(d => d.date === day));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
