@@ -547,4 +547,6 @@ export interface OneOffLink {
   /** Optional date range (YYYY-MM-DD) restricting which slots are shown. */
   rangeStart?: string | null;
   rangeEnd?: string | null;
+  /** Meeting lengths for this link only; null means the event type's. */
+  durations?: EventTypeDurations | null;
 }

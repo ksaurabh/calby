@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { durationsOf } from '../../utils/durations';
 import { OneOffLinks } from './OneOffLinks';
 import type { CalendarStatus, Colleague, CommitmentType, EventType, EventTypeDurations, MeetingLocation, Organizer } from '../../types';
 import { api } from '../../utils/api';
@@ -391,7 +392,7 @@ function DetailPanel({
 
       {/* One-off links */}
       <div className="shrink-0 border-t border-gray-100 px-4 pb-3">
-        <OneOffLinks eventTypeId={eventType.id} />
+        <OneOffLinks eventTypeId={eventType.id} baseDurations={durationsOf(eventType)} />
       </div>
     </div>
   );
@@ -1022,7 +1023,7 @@ export function EventTypesPage() {
                 <a href={`/book/${eventType.slug}`} target="_blank" rel="noreferrer"
                   className="text-sm text-blue-600 hover:text-blue-800 px-2">Open</a>
               </div>
-              <OneOffLinks eventTypeId={eventType.id} />
+              <OneOffLinks eventTypeId={eventType.id} baseDurations={durationsOf(eventType)} />
             </div>
           ))}
         </div>

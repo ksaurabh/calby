@@ -24,6 +24,7 @@ import type {
   CommitmentType,
   CommitmentTypeInput,
   EventType,
+  EventTypeDurations,
   EventTypeInput,
   ManagedBooking,
   Org,
@@ -226,11 +227,11 @@ export const api = {
   createOneOffLink: (
     eventTypeId: string,
     description: string,
-    range?: { rangeStart?: string; rangeEnd?: string },
+    options?: { rangeStart?: string; rangeEnd?: string; durations?: EventTypeDurations },
   ) =>
     request<{ link: OneOffLink }>(`/api/event-types/${eventTypeId}/one-off-links`, {
       method: 'POST',
-      body: JSON.stringify({ description, ...range }),
+      body: JSON.stringify({ description, ...options }),
     }),
 
   deleteOneOffLink: (eventTypeId: string, linkId: string) =>

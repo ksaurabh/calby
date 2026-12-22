@@ -2037,10 +2037,15 @@ function resolveSlug(slug) {
 }
 
 // A one-off link's date range may reach past its event type's booking horizon:
-// the link then offers the longer window. Returns the event type to compute
+// the link then offers the longer window. Its own meeting lengths, if any, are
+// applied too. Returns the event type to compute
 // availability with, and a filter that keeps only days inside the link's range.
 const ONE_OFF_MAX_WEEKS = 52;
 function oneOffWindow(eventType, oneOff) {
+  // A link's own meeting lengths replace the event type's.
+  if (oneOff?.durations) {
+    eventType = { ...eventType, rules: applyDurations(eventType.rules, oneOff.durations) };
+  }
   if (!oneOff?.rangeStart && !oneOff?.rangeEnd) return { eventType, inRange: days => days };
   let target = eventType;
   if (oneOff.rangeEnd) {
@@ -2092,6 +2097,7 @@ const oneOffView = l => ({
   state: oneOffState(l) === 'booking' ? 'open' : oneOffState(l),
   rangeStart: l.rangeStart || null,
   rangeEnd: l.rangeEnd || null,
+  durations: l.durations || null,
 });
 
 app.get('/api/event-types/:id/organizer-slots', requireAuth, async (req, res) => {
@@ -2149,6 +2155,8 @@ app.post('/api/event-types/:id/one-off-links', requireAuth, (req, res) => {
   if (rangeStart && rangeEnd && rangeStart > rangeEnd) {
     return res.status(400).json({ error: 'The start date must be before the end date.' });
   }
+  // Lengths for this link only; they may differ from the event type's.
+  const durations = cleanDurations(req.body?.durations);
   const now = Date.now();
   const link = {
     id: generateId('oneoff'),
@@ -2160,6 +2168,7 @@ app.post('/api/event-types/:id/one-off-links', requireAuth, (req, res) => {
     expiresAt: new Date(now + ONE_OFF_TTL_MS).toISOString(),
     ...(rangeStart && { rangeStart }),
     ...(rangeEnd && { rangeEnd }),
+    ...(durations && { durations }),
   };
   // Tidy up: drop unused links that expired over a day ago.
   const kept = getOneOffLinks().filter(l => l.bookingId || Date.parse(l.expiresAt) > now - 86400_000);

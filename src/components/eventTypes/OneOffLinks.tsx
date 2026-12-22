@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
-import type { OneOffLink } from '../../types';
+import type { EventTypeDurations, OneOffLink } from '../../types';
 import { api } from '../../utils/api';
 import { useLinkFont } from '../../utils/preferences';
 import { Button } from '../common';
+import { DurationsField } from './DurationsField';
+import { lengthLabel } from '../../utils/durations';
 
 const smallButton = '!px-2 !py-1 text-xs';
 const linkUrl = (slug: string) => `${window.location.origin}/book/${slug}`;
@@ -14,13 +16,19 @@ const shortDate = (iso: string) =>
  * expires two weeks after it's made. Each has a short description of who
  * it's for.
  */
-export function OneOffLinks({ eventTypeId }: { eventTypeId: string }) {
+export function OneOffLinks({ eventTypeId, baseDurations }: {
+  eventTypeId: string;
+  /** The event type's own lengths, the starting point for a link's custom ones. */
+  baseDurations: EventTypeDurations;
+}) {
   const linkFont = useLinkFont().className;
   const [links, setLinks] = useState<OneOffLink[]>([]);
   const [asking, setAsking] = useState(false);
   const [description, setDescription] = useState('');
   const [rangeStart, setRangeStart] = useState('');
   const [rangeEnd, setRangeEnd] = useState('');
+  // Custom lengths for this link, or null to use the event type's.
+  const [durations, setDurations] = useState<EventTypeDurations | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -48,11 +56,13 @@ export function OneOffLinks({ eventTypeId }: { eventTypeId: string }) {
       const { link } = await api.createOneOffLink(eventTypeId, description.trim(), {
         rangeStart: rangeStart || undefined,
         rangeEnd: rangeEnd || undefined,
+        durations: durations || undefined,
       });
       setLinks(list => [link, ...list]);
       setDescription('');
       setRangeStart('');
       setRangeEnd('');
+      setDurations(null);
       setAsking(false);
       await copy(link);
     } catch (err) {
@@ -96,7 +106,7 @@ export function OneOffLinks({ eventTypeId }: { eventTypeId: string }) {
               type="button"
               variant="ghost"
               className={smallButton}
-              onClick={() => { setAsking(false); setDescription(''); setRangeStart(''); setRangeEnd(''); setError(null); }}
+              onClick={() => { setAsking(false); setDescription(''); setRangeStart(''); setRangeEnd(''); setDurations(null); setError(null); }}
             >
               Cancel
             </Button>
@@ -120,6 +130,27 @@ export function OneOffLinks({ eventTypeId }: { eventTypeId: string }) {
             />
             <span className="text-gray-400">(optional — leave blank to use the event type's full horizon)</span>
           </div>
+          <label className="flex items-center gap-2 text-xs text-gray-500 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={!!durations}
+              onChange={e => setDurations(e.target.checked ? baseDurations : null)}
+            />
+            Custom meeting lengths for this link
+            {!durations && (
+              <span className="text-gray-400">
+                (uses the event type's: {baseDurations.options.map(lengthLabel).join(', ')})
+              </span>
+            )}
+          </label>
+          {durations && (
+            <DurationsField
+              value={durations}
+              onChange={setDurations}
+              label="Meeting lengths for this link"
+              hint="Only this link offers these. The person booking starts on the ★ default and can switch."
+            />
+          )}
         </form>
       ) : (
         <div className="flex items-center gap-2">
@@ -141,6 +172,9 @@ export function OneOffLinks({ eventTypeId }: { eventTypeId: string }) {
                 {linkUrl(link.slug)}
               </code>
               <span className="shrink-0 text-gray-500 text-nowrap">
+                {link.durations && (
+                  <span className="mr-2">{link.durations.options.map(lengthLabel).join('/')}</span>
+                )}
                 {link.rangeStart && link.rangeEnd && (
                   <span className="mr-2">{shortDate(link.rangeStart)}–{shortDate(link.rangeEnd)}</span>
                 )}
