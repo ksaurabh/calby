@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { OneOffLinks } from './OneOffLinks';
-import type { CalendarStatus, Colleague, CommitmentType, EventType, MeetingLocation, Organizer } from '../../types';
+import type { CalendarStatus, Colleague, CommitmentType, EventType, EventTypeDurations, MeetingLocation, Organizer } from '../../types';
 import { api } from '../../utils/api';
 import { navigate } from '../../utils/navigate';
 import { useLinkFont } from '../../utils/preferences';
@@ -584,6 +584,7 @@ export function EventTypesPage() {
     name: string; externalName: string; description: string; guidance: string; timezone: string;
     bookOverCommitmentTypeIds: string[]; colleagueEmails: string[]; meetingLocation: MeetingLocation;
     organizerMode: 'single' | 'multiple'; organizers: Organizer[]; ccEmails: string[];
+    durations: EventTypeDurations;
   }) => {
     if (editing) {
       const editedId = editing.id;

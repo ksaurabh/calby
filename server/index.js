@@ -27,6 +27,8 @@ import {
   diagnoseSlot,
   generateSlots,
   interpretGuidance,
+  cleanDurations,
+  applyDurations,
   reviewSlots,
   slotIsAvailable,
   slotsInBusinessDays,
@@ -1579,12 +1581,15 @@ app.post('/api/event-types', requireAuth, async (req, res) => {
   }
 
   const key = anthropicKeyFor(req.user.email);
-  const { rules, source } = await interpretGuidance(guidance, {
+  const { rules: guidedRules, source } = await interpretGuidance(guidance, {
     timezone: req.body.timezone,
     apiKey: key.key,
     email: req.user.email,
     keySource: key.source,
   });
+  // Lengths picked on the form win over any the guidance mentions.
+  const durations = cleanDurations(req.body.durations);
+  const rules = applyDurations(guidedRules, durations);
   const now = new Date().toISOString();
   const eventTypes = getEventTypes();
   const organizerMode = req.body.organizerMode === 'multiple' ? 'multiple' : 'single';
@@ -1604,6 +1609,7 @@ app.post('/api/event-types', requireAuth, async (req, res) => {
     organizerMode,
     organizers: organizerMode === 'multiple' ? cleanOrganizers(req.body.organizers) : [],
     ccEmails: cleanCcEmails(req.body.ccEmails),
+    durations,
     rules,
     rulesSource: source,
     rulesUpdatedAt: now,
@@ -1635,13 +1641,17 @@ app.put('/api/event-types/:id', requireAuth, async (req, res) => {
 
   // Re-read the guidance only when it actually changed — one model call per edit.
   let { rules, rulesSource, rulesUpdatedAt } = current;
-  if (guidance !== current.guidance) {
+  const durations = req.body.durations !== undefined
+    ? cleanDurations(req.body.durations)
+    : current.durations || null;
+  const durationsChanged = JSON.stringify(durations) !== JSON.stringify(current.durations || null);
+  if (guidance !== current.guidance || durationsChanged) {
     // Usually already read while previewing it, so this costs nothing.
     const interpreted = await interpretGuidanceCached(guidance, {
       timezone: current.rules.timezone,
       email: req.user.email,
     });
-    rules = interpreted.rules;
+    rules = applyDurations(interpreted.rules, durations);
     rulesSource = interpreted.source;
     rulesUpdatedAt = now;
   }
@@ -1668,6 +1678,7 @@ app.put('/api/event-types/:id', requireAuth, async (req, res) => {
       ? (updatedOrganizerMode === 'multiple' ? cleanOrganizers(req.body.organizers) : [])
       : (current.organizers || []),
     ccEmails: req.body.ccEmails !== undefined ? cleanCcEmails(req.body.ccEmails) : (current.ccEmails || []),
+    durations,
     rules,
     rulesSource,
     rulesUpdatedAt,
@@ -1738,7 +1749,10 @@ async function previewTarget(req, eventType, draftGuidance, progress = () => {})
     timezone: eventType.rules.timezone,
     email: req.user.email,
   });
-  return { target: { ...eventType, guidance: draft, rules, rulesSource: source }, draft: true };
+  return {
+    target: { ...eventType, guidance: draft, rules: applyDurations(rules, eventType.durations), rulesSource: source },
+    draft: true,
+  };
 }
 
 function ownEventType(req) {
@@ -1915,10 +1929,11 @@ app.post('/api/event-types/:id/slot-explanation', requireAuth, async (req, res) 
     // guidance, so its old verdict is left out of the check.
     let suggestion = null;
     if (proposal) {
-      const { rules } = await interpretGuidanceCached(proposal.guidance, {
+      const { rules: proposedRules } = await interpretGuidanceCached(proposal.guidance, {
         timezone: target.rules.timezone,
         email: req.user.email,
       });
+      const rules = applyDurations(proposedRules, target.durations);
       const checkDuration = (rules.durationOptions?.length ? rules.durationOptions : [rules.durationMinutes])
         .includes(durationMinutes) ? durationMinutes : rules.durationMinutes;
       const check = diagnoseSlot({

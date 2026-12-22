@@ -117,6 +117,37 @@ export function normalizeRules(raw = {}) {
   };
 }
 
+// Meeting lengths the owner picked on the form, as { options, default }, or
+// null when they left it to the guidance. Bad entries are dropped; the default
+// falls back to the shortest length if it isn't one of the options.
+export function cleanDurations(raw) {
+  if (!raw || !Array.isArray(raw.options)) return null;
+  const options = [...new Set(raw.options.map(Number)
+    .filter(n => Number.isInteger(n) && n >= 5 && n <= 8 * 60))]
+    .sort((a, b) => a - b)
+    .slice(0, 12);
+  if (!options.length) return null;
+  const wanted = Number(raw.default);
+  return { options, default: options.includes(wanted) ? wanted : options[0] };
+}
+
+// Rules with the owner's chosen lengths in place of those read from the
+// guidance. The slot grid follows the new lengths unless the guidance set
+// its own spacing.
+export function applyDurations(rules, durations) {
+  if (!durations) return rules;
+  const guidedGrid = rules.slotIntervalMinutes !== Math.min(rules.durationOptions?.[0] ?? rules.durationMinutes, 30);
+  return {
+    ...normalizeRules({
+      ...rules,
+      durationOptions: durations.options,
+      durationMinutes: durations.default,
+      slotIntervalMinutes: guidedGrid ? rules.slotIntervalMinutes : undefined,
+    }),
+    summary: rules.summary,
+  };
+}
+
 // Best-effort reading of the guidance without an API key, so the app is usable
 // (and testable) with no ANTHROPIC_API_KEY configured.
 export function rulesFromText(guidance = '') {

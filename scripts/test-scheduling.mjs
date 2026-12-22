@@ -4,7 +4,7 @@ import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const { rulesFromText, normalizeRules, generateSlots, zonedTimeToUtc, zonedParts } =
+const { rulesFromText, normalizeRules, generateSlots, zonedTimeToUtc, zonedParts, cleanDurations, applyDurations } =
   await import(join(here, '..', 'server', 'scheduling.js'));
 
 let pass = 0, fail = 0;
@@ -166,6 +166,26 @@ check('an unreadable colleague calendar offers nothing', unreadable.days.length 
   const plain = { id: 'b1', summary: "Mom's birthday", allDay: true, start: day, end: next.toISOString().slice(0, 10) };
   check('ordinary all-day entry does not block',
     generateSlots({ rules, busy: [], now, events: [plain] }).days.some(d => d.date === day));
+}
+
+// Meeting lengths picked on the form override the guidance's.
+{
+  check('no durations picked → null', cleanDurations(null) === null);
+  const d = cleanDurations({ options: [60, 15, 15, 'x', 2, 30, 90], default: 30 });
+  check('durations cleaned and sorted', JSON.stringify(d.options) === '[15,30,60,90]', JSON.stringify(d));
+  check('default kept', d.default === 30, d.default);
+  check('bad default → shortest', cleanDurations({ options: [45, 60], default: 20 }).default === 45);
+  const guided = normalizeRules({ durationMinutes: 60, durationOptions: [60], timezone: 'America/New_York', summary: 'S' });
+  const applied = applyDurations(guided, { options: [15, 30, 45, 60], default: 45 });
+  check('applied options', JSON.stringify(applied.durationOptions) === '[15,30,45,60]', applied.durationOptions);
+  check('applied default', applied.durationMinutes === 45, applied.durationMinutes);
+  check('grid follows shortest length', applied.slotIntervalMinutes === 15, applied.slotIntervalMinutes);
+  check('summary kept', applied.summary === 'S');
+  const hourly = normalizeRules({ durationMinutes: 30, slotIntervalMinutes: 60, timezone: 'America/New_York' });
+  check("guidance's own grid kept", applyDurations(hourly, { options: [15, 30], default: 15 }).slotIntervalMinutes === 60);
+  const slots45 = generateSlots({ rules: applied, busy: [], now, durationMinutes: 45 });
+  check('booking a non-default length works', slots45.days.length > 0 &&
+    (Date.parse(slots45.days[0].slots[0].end) - Date.parse(slots45.days[0].slots[0].start)) === 45 * 60_000);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

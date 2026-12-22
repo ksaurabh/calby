@@ -345,12 +345,21 @@ export interface EventType {
   organizers: Organizer[];
   /** Extra email addresses added as CC attendees on every booking. */
   ccEmails: string[];
+  /** Meeting lengths picked on the form; null means the guidance decides. */
+  durations?: EventTypeDurations | null;
   rules: SchedulingRules;
   rulesSource: 'claude' | 'text';
   rulesUpdatedAt: string;
   active: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface EventTypeDurations {
+  /** Every length on offer, in minutes. */
+  options: number[];
+  /** The one the booking page starts on. */
+  default: number;
 }
 
 export interface EventTypeInput {
@@ -366,6 +375,7 @@ export interface EventTypeInput {
   organizerMode?: 'single' | 'multiple';
   organizers?: Organizer[];
   ccEmails?: string[];
+  durations?: EventTypeDurations | null;
 }
 
 export type MeetingLocation = 'none' | 'zoom';
