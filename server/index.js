@@ -1100,8 +1100,10 @@ app.get('/auth/google/callback',
         console.log(`${req.user.email} is now admin of: ${claimed.join(', ')}`);
       }
     }
+    // A URL the browser has never seen, so it can't serve a stale cached copy
+    // of the app (one whose scripts a later deploy has removed) and hang.
     const clientUrl = process.env.CLIENT_URL || 'http://localhost:5178';
-    res.redirect(`${clientUrl}/auth/callback`);
+    res.redirect(`${clientUrl}/?signed_in=${Date.now()}`);
   }
 );
 

@@ -65,9 +65,18 @@ site_body() {
         include /etc/nginx/calby-proxy.conf;
     }
 
-    # Everything else → SPA
+    # Built scripts and styles carry a content hash in their name, so they
+    # never change: cache them for good.
+    location /assets/ {
+        try_files \$uri =404;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+    }
+
+    # Everything else → SPA. The page itself must be re-checked every time:
+    # a cached copy points at scripts the next deploy deletes, and hangs.
     location / {
         try_files \$uri \$uri/ /index.html;
+        add_header Cache-Control "no-cache";
     }
 EOF
 }

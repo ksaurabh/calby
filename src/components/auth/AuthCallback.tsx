@@ -1,15 +1,14 @@
 import { useEffect } from 'react';
-import { useAuth } from '../../context/AuthContext';
 
+/**
+ * Old sign-in landing page. Sign-in now lands on /?signed_in=<time> directly;
+ * this only forwards anyone still sent here, to a fresh URL so the browser
+ * loads the current app rather than a cached copy.
+ */
 export function AuthCallback() {
-  const { checkAuth } = useAuth();
-
   useEffect(() => {
-    checkAuth().then(() => {
-      window.history.replaceState({}, '', '/');
-      window.location.reload();
-    });
-  }, [checkAuth]);
+    window.location.replace(`/?signed_in=${Date.now()}`);
+  }, []);
 
   return (
     <div className="min-h-screen bg-gray-100 flex items-center justify-center">
