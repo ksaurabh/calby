@@ -1,5 +1,7 @@
 interface DurationPickerProps {
   options: number[];
+  /** Listed first; the rest follow shortest to longest. */
+  defaultMinutes?: number;
   value: number;
   onChange: (minutes: number) => void;
 }
@@ -11,26 +13,31 @@ function label(minutes: number) {
 }
 
 /** Shown only when the event type offers more than one meeting length. */
-export function DurationPicker({ options, value, onChange }: DurationPickerProps) {
+export function DurationPicker({ options, defaultMinutes, value, onChange }: DurationPickerProps) {
   if (options.length < 2) return null;
+  const ordered = defaultMinutes && options.includes(defaultMinutes)
+    ? [defaultMinutes, ...options.filter(m => m !== defaultMinutes)]
+    : options;
 
   return (
-    <div className="flex items-center gap-2 flex-wrap">
-      <span className="text-sm text-gray-600">⏱ Length</span>
-      {options.map(minutes => (
-        <button
-          key={minutes}
-          type="button"
-          onClick={() => onChange(minutes)}
-          className={`text-sm px-3 py-1.5 rounded-lg border transition-colors ${
-            value === minutes
-              ? 'border-blue-600 bg-blue-600 text-white'
-              : 'border-gray-300 text-gray-700 hover:border-blue-500 hover:bg-blue-50'
-          }`}
-        >
-          {label(minutes)}
-        </button>
-      ))}
+    <div>
+      <div className="text-sm text-gray-600 mb-2">⏱ Length</div>
+      <div className="flex items-center gap-2 flex-wrap">
+        {ordered.map(minutes => (
+          <button
+            key={minutes}
+            type="button"
+            onClick={() => onChange(minutes)}
+            className={`text-sm px-3 py-1.5 rounded-lg border transition-colors ${
+              value === minutes
+                ? 'border-blue-600 bg-blue-600 text-white'
+                : 'border-gray-300 text-gray-700 hover:border-blue-500 hover:bg-blue-50'
+            }`}
+          >
+            {label(minutes)}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

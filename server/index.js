@@ -691,6 +691,8 @@ function publicEventType(eventType, ownerName, durationMinutes) {
     description: eventType.description || '',
     ownerName,
     durationMinutes: durationMinutes || eventType.rules.durationMinutes,
+    // The event type's own default, whatever length was asked for.
+    defaultDurationMinutes: eventType.rules.durationMinutes,
     durationOptions: eventType.rules.durationOptions?.length
       ? eventType.rules.durationOptions
       : [eventType.rules.durationMinutes],

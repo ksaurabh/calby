@@ -431,6 +431,7 @@ export function QuickPreviewPage({ eventTypeId }: { eventTypeId: string }) {
                 <div className="mt-5">
                   <DurationPicker
                     options={eventType.durationOptions}
+                    defaultMinutes={eventType.defaultDurationMinutes}
                     value={activeDuration}
                     onChange={minutes => {
                       setDuration(minutes);

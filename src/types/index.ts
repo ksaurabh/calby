@@ -485,6 +485,8 @@ export interface PublicEventType {
   description: string;
   ownerName: string;
   durationMinutes: number;
+  /** The event type's default length; listed first in the picker. */
+  defaultDurationMinutes?: number;
   durationOptions: number[];
   /** The host's timezone, offered as a shortcut in the timezone picker. */
   timezone: string;
