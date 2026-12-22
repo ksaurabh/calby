@@ -2021,6 +2021,28 @@ function resolveSlug(slug) {
   return { eventType: target, oneOff: link };
 }
 
+// A one-off link's date range may reach past its event type's booking horizon:
+// the link then offers the longer window. Returns the event type to compute
+// availability with, and a filter that keeps only days inside the link's range.
+const ONE_OFF_MAX_WEEKS = 52;
+function oneOffWindow(eventType, oneOff) {
+  if (!oneOff?.rangeStart && !oneOff?.rangeEnd) return { eventType, inRange: days => days };
+  let target = eventType;
+  if (oneOff.rangeEnd) {
+    // The end of the range's last day, in any timezone, plus a day of slack.
+    const until = Date.parse(`${oneOff.rangeEnd}T00:00:00Z`) + 2 * 86400_000;
+    const weeks = Math.min(ONE_OFF_MAX_WEEKS, Math.ceil((until - Date.now()) / (7 * 86400_000)));
+    if (weeks > eventType.rules.horizonWeeks) {
+      target = { ...eventType, rules: { ...eventType.rules, horizonWeeks: weeks } };
+    }
+  }
+  const inRange = days => days.filter(d =>
+    (!oneOff.rangeStart || d.date >= oneOff.rangeStart) &&
+    (!oneOff.rangeEnd || d.date <= oneOff.rangeEnd)
+  );
+  return { eventType: target, inRange };
+}
+
 // Claimed while a booking is being made, so two guests can't both use it.
 // A claim older than two minutes is a booking that died part-way.
 function claimOneOff(id) {
@@ -2258,8 +2280,9 @@ function mergeOrganizerDays(allDays) {
 }
 
 app.get('/api/book/:slug', async (req, res) => {
-  const { eventType, oneOff, error: slugError } = resolveSlug(req.params.slug);
-  if (!eventType) return res.status(404).json({ error: slugError });
+  const { eventType: baseEventType, oneOff, error: slugError } = resolveSlug(req.params.slug);
+  if (!baseEventType) return res.status(404).json({ error: slugError });
+  const { eventType, inRange } = oneOffWindow(baseEventType, oneOff);
 
   const durationMinutes = resolveDuration(eventType, req.query.duration);
   if (!durationMinutes) return res.status(400).json({ error: 'That meeting length is not offered' });
@@ -2283,12 +2306,7 @@ app.get('/api/book/:slug', async (req, res) => {
     } else {
       ({ days } = await availabilityFor(eventType, { durationMinutes }));
     }
-    if (oneOff?.rangeStart || oneOff?.rangeEnd) {
-      days = days.filter(d =>
-        (!oneOff.rangeStart || d.date >= oneOff.rangeStart) &&
-        (!oneOff.rangeEnd || d.date <= oneOff.rangeEnd)
-      );
-    }
+    days = inRange(days);
     res.json({
       eventType: publicEventType(eventType, owner?.name || 'the host', durationMinutes),
       days,
@@ -2300,8 +2318,9 @@ app.get('/api/book/:slug', async (req, res) => {
 });
 
 app.post('/api/book/:slug', async (req, res) => {
-  const { eventType, oneOff, error: slugError } = resolveSlug(req.params.slug);
-  if (!eventType) return res.status(404).json({ error: slugError });
+  const { eventType: baseEventType, oneOff, error: slugError } = resolveSlug(req.params.slug);
+  if (!baseEventType) return res.status(404).json({ error: slugError });
+  const { eventType, inRange } = oneOffWindow(baseEventType, oneOff);
 
   const name = req.body.name?.trim();
   const email = req.body.email?.toLowerCase().trim();
@@ -2330,7 +2349,7 @@ app.post('/api/book/:slug', async (req, res) => {
       await Promise.all(eventType.organizers.map(async o => {
         try {
           const result = await availabilityFor({ ...eventType, ownerEmail: o.email, colleagueEmails: [] }, { durationMinutes });
-          perOrgDays[o.email] = result.days;
+          perOrgDays[o.email] = inRange(result.days);
           perOrgTokens[o.email] = result.token;
         } catch {
           perOrgDays[o.email] = [];
@@ -2355,7 +2374,7 @@ app.post('/api/book/:slug', async (req, res) => {
       // Re-check against the live calendar: the slot may have been taken between
       // the page loading and this submission.
       const { days, token } = await availabilityFor(eventType, { durationMinutes });
-      if (!slotIsAvailable(new Date(start).toISOString(), days)) {
+      if (!slotIsAvailable(new Date(start).toISOString(), inRange(days))) {
         return res.status(409).json({ error: 'That time was just taken. Please pick another slot.' });
       }
       bookingToken = token;
